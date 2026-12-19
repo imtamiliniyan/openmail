@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="robots" content="noindex" />
+    <title>Sign in · OpenMail</title>
+    <script>
+      const t = localStorage.getItem('theme') || 'system'
+      document.documentElement.dataset.theme = t === 'system' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : t
+      document.documentElement.dataset.accent = localStorage.getItem('accent') || 'mono'
+    </script>
+    <style>
+      :root { --page: #f5f5f7; --card: #fff; --field: #f5f5f7; --ink: #1d1d1f; --sub: #6e6e73; --line: rgba(29,29,31,.08); --bad: #c2412d; --accent: var(--ink); --on-accent: #fff; color-scheme: light; }
+      :root[data-theme="dark"] { --page: #000; --card: #1c1c1e; --field: #2c2c2e; --ink: #f5f5f7; --sub: #a1a1a6; --line: rgba(245,245,247,.1); --bad: #ff8a75; --on-accent: #000; color-scheme: dark; }
+      :root[data-accent="ocean"] { --accent: #0071e3; } :root[data-theme="dark"][data-accent="ocean"] { --accent: #0a84ff; }
+      :root[data-accent="indigo"] { --accent: #5856d6; } :root[data-theme="dark"][data-accent="indigo"] { --accent: #7d7aff; }
+      :root[data-accent="forest"] { --accent: #1f8a4c; } :root[data-theme="dark"][data-accent="forest"] { --accent: #30d158; --on-accent: #0b2614; }
+      :root[data-accent="amber"] { --accent: #c25e00; } :root[data-theme="dark"][data-accent="amber"] { --accent: #ff9f0a; --on-accent: #1d1d1f; }
+      :root[data-accent="rose"] { --accent: #d6295b; } :root[data-theme="dark"][data-accent="rose"] { --accent: #ff375f; }
+      :root[data-accent="grape"] { --accent: #8944ab; } :root[data-theme="dark"][data-accent="grape"] { --accent: #bf5af2; }
+      :root[data-accent]:not([data-accent="mono"]):not([data-theme="dark"]) { --on-accent: #fff; }
+      :root[data-theme="dark"][data-accent]:not([data-accent="mono"]):not([data-accent="forest"]):not([data-accent="amber"]) { --on-accent: #fff; }
+      * { box-sizing: border-box; margin: 0; }
+      body { min-height: 100vh; display: grid; place-items: center; padding: 24px; background: var(--page); color: var(--ink);
+        font: 14px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif; -webkit-font-smoothing: antialiased; }
+      main { width: 100%; max-width: 360px; padding: 36px 32px 28px; border-radius: 22px; background: var(--card); box-shadow: 0 0 0 1px var(--line), 0 24px 60px -24px rgba(0,0,0,.25); }
+      .brand { display: flex; align-items: center; gap: 8px; margin-bottom: 18px; color: var(--sub); font-size: 13px; font-weight: 600; letter-spacing: -.01em; }
+      .brand svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+      h1 { font-size: 22px; font-weight: 600; letter-spacing: -.02em; }
+      .sub { color: var(--sub); margin: 4px 0 24px; }
+      label { display: block; font-size: 12.5px; font-weight: 500; color: var(--sub); margin-bottom: 14px; }
+      input { display: block; width: 100%; height: 40px; margin-top: 6px; padding: 0 12px; border: 0; border-radius: 10px; background: var(--field); color: var(--ink); font: inherit; font-size: 15px; outline: none; transition: box-shadow .15s; }
+      input:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
+      button { width: 100%; height: 40px; margin-top: 8px; border: 0; border-radius: 999px; background: var(--accent); color: var(--on-accent); font: inherit; font-weight: 500; cursor: pointer; transition: transform .15s, opacity .15s; }
+      button:active:not(:disabled) { transform: scale(.98); }
+      button:disabled { opacity: .5; cursor: default; }
+      .err { min-height: 20px; margin-top: 12px; color: var(--bad); font-size: 13px; }
+      .shake { animation: shake .35s; }
+      @keyframes shake { 20%, 60% { transform: translateX(-6px) } 40%, 80% { transform: translateX(6px) } }
+      @media (prefers-reduced-motion: reduce) { .shake { animation: none; } }
+    </style>
+  </head>
+  <body>
+    <main>
+      <div class="brand"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.5h16v11H4zM4.5 7l7.5 6 7.5-6" /></svg>OpenMail</div>
+      <h1>Sign in to OpenMail</h1>
+      <p class="sub">You'll stay signed in on this device for 30 days.</p>
+      <form id="f" novalidate>
+        <label>Username<input name="user" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus /></label>
+        <label>Password<input name="password" type="password" autocomplete="current-password" required /></label>
+        <button type="submit">Sign in</button>
+        <p class="err" id="err" role="alert"></p>
+      </form>
+    </main>
+    <script>
+      const f = document.getElementById('f'), err = document.getElementById('err'), btn = f.querySelector('button')
+      f.addEventListener('submit', async (e) => {
+        e.preventDefault()
+        err.textContent = ''
+        if (!f.user.value.trim() || !f.password.value) { err.textContent = 'Enter your username and password.'; return }
+        btn.disabled = true; btn.textContent = 'Signing in…'
+        try {
+          const r = await fetch('/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ user: f.user.value, password: f.password.value }) })
+          if (r.ok) return location.replace('/' + location.hash)
+          err.textContent = (await r.json().catch(() => ({}))).error || 'Something went wrong. Try again.'
+        } catch { err.textContent = 'Couldn\u2019t reach OpenMail. Check your connection.' }
+        btn.disabled = false; btn.textContent = 'Sign in'
+        f.password.value = ''; f.password.focus()
+        document.querySelector('main').classList.remove('shake'); void f.offsetWidth; document.querySelector('main').classList.add('shake')
+      })
+    </script>
+  </body>
+</html>

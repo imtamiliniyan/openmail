@@ -8,6 +8,7 @@ import * as domains from './domains.mjs'
 import * as cloudflare from './cloudflare.mjs'
 import * as secrets from './secrets.mjs'
 import * as avatars from './avatars.mjs'
+import * as auth from './auth.mjs'
 
 // Settings come from .env (see .env.example), which start.sh loads.
 for (const v of ['PLUNK_API', 'MAIL_HOST']) if (!process.env[v]) { console.error(`OpenMail: set ${v} in .env (see .env.example)`); process.exit(1) }
@@ -32,6 +33,7 @@ let settings = { agentMailboxes: [], footers: {} }
 try { settings = { ...settings, ...JSON.parse(await readFile(SETTINGS, 'utf8')) } } catch {}
 const saveSettings = async () => { await mkdir(join(import.meta.dirname, 'data'), { recursive: true }); await writeFile(SETTINGS, JSON.stringify(settings, null, 2)) }
 // Requests from OpenMail's MCP server (mcp.mjs) for an AI agent. Agents draft only, and read only mailboxes switched on for them.
+const AUTH = await auth.enabled() // a login exists: everything needs signing in
 const fromAgent = (req) => req.headers['x-openmail-client'] === 'mcp'
 const AGENT_WRITES = { POST: /^(campaigns|workflows(\/[\w-]+\/steps)?|templates)$/, PUT: /^campaigns\/[\w-]+$/ }
 const LOGO = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/
@@ -66,6 +68,31 @@ const readBody = (req, limit = 1e6) => new Promise((ok, fail) => {
 
 createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x')
+  if (AUTH) {
+    if (url.pathname === '/api/login' && req.method === 'POST') {
+      if (!sameOrigin(req) || !req.headers['content-type']?.startsWith('application/json')) return send(res, 403, { error: 'forbidden' })
+      let body = {}
+      try { body = JSON.parse(await readBody(req, 4096)) } catch {}
+      const [code, out, setCookie] = await auth.login(req, body)
+      if (setCookie) res.setHeader('set-cookie', setCookie)
+      return send(res, code, out)
+    }
+    if (url.pathname === '/api/logout' && req.method === 'POST') {
+      if (!sameOrigin(req)) return send(res, 403, { error: 'forbidden' })
+      res.setHeader('set-cookie', auth.logout(req))
+      return send(res, 200, { ok: true })
+    }
+    const who = await auth.user(req)
+    if (!who) {
+      if (url.pathname === '/login') return send(res, 200, await readFile(join(DIST, 'login.html')), 'text/html')
+      if (url.pathname === '/favicon.svg') return send(res, 200, await readFile(join(DIST, 'favicon.svg')), 'image/svg+xml')
+      if (url.pathname.startsWith('/api/')) return send(res, 401, { error: 'Sign in first' })
+      res.writeHead(302, { location: '/login' })
+      return res.end()
+    }
+    if (url.pathname === '/login') { res.writeHead(302, { location: '/' }); return res.end() }
+  }
+  if (url.pathname === '/api/session') return send(res, 200, { signin: AUTH })
   if (url.pathname === '/api/projects') return send(res, 200, projects.map((p) => ({ ...p, mailboxes: inbox.mailboxesFor(p.domain), logo: brands[p.id], style: styles[p.id], footer: settings.footers[p.id] || '', agentMailboxes: inbox.mailboxesFor(p.domain).filter((m) => settings.agentMailboxes.includes(m)) })))
   // Everything below /api/settings changes OpenMail itself: never for agents.
   if (fromAgent(req) && url.pathname.startsWith('/api/settings')) return send(res, 403, { error: 'Agents can\'t change settings' })

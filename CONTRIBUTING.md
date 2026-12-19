@@ -35,6 +35,9 @@ Then open http://localhost:5180. `npm start` serves the API on 8787, and the dev
 | `domains.mjs` | Adding brands and domains, and the DNS checks |
 | `cloudflare.mjs` | One-click DNS records for domains on Cloudflare |
 | `mcp.mjs` | MCP server for AI agents: drafts campaigns and automations through OpenMail's API |
+| `auth.mjs` | Sign-in for hosted copies: login hashes, 30-day session cookies, `node auth.mjs <user>` to set a password |
+| `avatars.mjs` | Sender profile pictures: Gravatar, then the company's own icon, fetched by the server and cached |
+| `src/segments.tsx` | Segment editor: rules as rows, converted to and from Plunk's condition tree |
 | `secrets.mjs` | Where secrets live: Keychain on a Mac, `data/secrets.json` elsewhere |
 | `src/` | The React app (Vite, TypeScript) |
 | `src/brandmail.mjs` | Plain text to branded email HTML |

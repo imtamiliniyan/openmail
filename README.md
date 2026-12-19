@@ -81,20 +81,20 @@ Open http://127.0.0.1:8787. OpenMail only listens on your own machine and has no
 
 ## Hosting it online
 
-To open OpenMail from anywhere, run it on the mail server behind a password:
+To open OpenMail from anywhere, run it on the mail server with a sign-in page:
 
 1. Copy the code to `/opt/openmail` with Node 22 installed, and give it its own `.env` with `STALWART_URL=http://127.0.0.1:8080`, no SSH settings, and `HOST` set to the Docker network gateway Caddy is on (e.g. `172.19.0.1`, from `docker network inspect`). Never set `HOST` to a public address.
-2. Run it as a service (`node server.mjs` with that `.env`, starting after Docker).
-3. Add a hostname for it to `server/Caddyfile`, behind a password:
+2. Create your login: `node auth.mjs you`, then type a password (10 characters or more). Run it again to change the password. Once a login exists, every page asks you to sign in, and you stay signed in for 30 days on each device. With no login, OpenMail stays open, which is only safe on your own computer.
+3. Run it as a service (`node server.mjs` with that `.env`, starting after Docker).
+4. Add a hostname for it to `server/Caddyfile`:
    ```
    openmail.example.com {
-   	basic_auth {
-   		you <hash from: docker exec -i plunk-caddy caddy hash-password>
-   	}
    	reverse_proxy 172.19.0.1:8787
    }
    ```
-4. Point an A record at the server and reload Caddy. After that, `npm run deploy` from your computer ships each new build.
+5. Point an A record at the server and reload Caddy. After that, `npm run deploy` from your computer ships each new build.
+
+AI agents sign in with the same login (`OPENMAIL_USER` and `OPENMAIL_PASSWORD`, see AI agents below). After 8 wrong passwords in 15 minutes, OpenMail stops accepting tries from that address for 15 minutes.
 
 ## 4. Your first brand and campaign
 

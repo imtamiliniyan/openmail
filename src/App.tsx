@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { useApi, fmtPct, type Project } from './api'
+import { useApi, post, fmtPct, type Project } from './api'
 import { Overview, Campaigns, Audience } from './pages'
 import { Automations } from './automations'
 import { Inbox } from './inbox'
@@ -25,6 +25,7 @@ export function Icon({ name }: { name: string }) {
     inbox: 'M3 13h5l1.5 2.5h5L16 13h5M5.5 5h13L21 13v5.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5V13l2.5-8Z',
     panel: 'M4 5h16v14H4zM9.5 5v14',
     sun: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8ZM12 2.5v2M12 19.5v2M4.6 4.6l1.4 1.4M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4',
+    out: 'M14 4h4.5A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5H14M10 8l-4 4 4 4M6 12h9',
     moon: 'M20.5 14.2A8.5 8.5 0 0 1 9.8 3.5a8.5 8.5 0 1 0 10.7 10.7Z',
     gear: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6ZM19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3H9a1.6 1.6 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8V9a1.6 1.6 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.5 1Z',
   }
@@ -46,6 +47,7 @@ export default function App() {
   const [page, setPage] = useState<Page>(pageFromHash)
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('sidebar') === 'collapsed')
   const theme = useTheme()
+  const session = useApi<{ signin: boolean }>('session')
   useEffect(() => { localStorage.setItem('sidebar', collapsed ? 'collapsed' : 'open') }, [collapsed])
 
   useEffect(() => {
@@ -98,6 +100,11 @@ export default function App() {
             <Icon name={theme.dark ? 'sun' : 'moon'} /><span className="label">{theme.dark ? 'Light mode' : 'Dark mode'}</span>
           </button>
           <a href="#settings" className={page === 'settings' ? 'on' : ''} title={collapsed ? 'Settings' : undefined}><Icon name="gear" /><span className="label">Settings</span></a>
+          {session.data?.signin && (
+            <button onClick={() => post('logout').finally(() => location.replace('/login'))} title={collapsed ? 'Sign out' : undefined} aria-label="Sign out">
+              <Icon name="out" /><span className="label">Sign out</span>
+            </button>
+          )}
         </div>
       </aside>
       <div className="main">
