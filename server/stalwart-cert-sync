@@ -1,0 +1,12 @@
+#!/bin/sh
+# Copies Caddy's certificate for MAIL_HOST where Stalwart (uid 2000) can read it, and reloads Stalwart if it changed.
+# install.sh runs it daily from cron.
+cd "$(dirname "$0")"; . ./.env
+d=$(pwd)/stalwart-tls; s=/data/caddy/certificates/acme-v02.api.letsencrypt.org-directory/$MAIL_HOST
+mkdir -p "$d"
+docker exec plunk-caddy cat "$s/$MAIL_HOST.crt" > "$d/new.crt" 2>/dev/null || { rm -f "$d/new.crt"; exit 1; }
+docker exec plunk-caddy cat "$s/$MAIL_HOST.key" > "$d/new.key" || exit 1
+if cmp -s "$d/new.crt" "$d/cert.pem"; then rm -f "$d/new.crt" "$d/new.key"; exit 0; fi
+mv "$d/new.crt" "$d/cert.pem"; mv "$d/new.key" "$d/key.pem"
+chown 2000:2000 "$d/cert.pem" "$d/key.pem"; chmod 600 "$d/key.pem"
+docker kill -s HUP stalwart >/dev/null 2>&1; logger "stalwart-cert-sync: certificate updated"

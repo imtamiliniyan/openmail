@@ -1,0 +1,10 @@
+# Domains come from .env (DASHBOARD_DOMAIN, API_DOMAIN, MAIL_HOST).
+{$DASHBOARD_DOMAIN}, {$API_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy plunk:80
+}
+
+# Only here so Caddy keeps a certificate for the mail host (stalwart-cert-sync copies it to Stalwart)
+{$MAIL_HOST} {
+	respond "{$MAIL_HOST}" 200
+}

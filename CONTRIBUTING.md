@@ -1,0 +1,66 @@
+# Contributing to OpenMail
+
+Thanks for helping. Bug reports, fixes, docs and small features are all welcome.
+
+## Before you start
+
+- **Bugs:** open an issue with what you did, what you expected, what happened, and your setup (OS, Node version, where OpenMail runs). Leave out keys, passwords, email addresses and server IPs.
+- **Features:** open an issue first so we can agree on the shape before you build it. Small fixes can go straight to a pull request.
+- **Security problems:** don't open a public issue. Email the maintainer (see the GitHub profile) and give us time to fix it first.
+
+## Running it locally
+
+You need a mail server set up as in [README.md](README.md) (steps 1 and 2), or access to one.
+
+```bash
+npm install
+cp .env.example .env
+npm start
+```
+
+In a second terminal, for live editing:
+
+```bash
+npm run dev
+```
+
+Then open http://localhost:5180. `npm start` serves the API on 8787, and the dev server forwards to it.
+
+## Where things are
+
+| Path | What it does |
+| --- | --- |
+| `server.mjs` | The OpenMail server: serves the app and passes requests to Plunk, keeping keys out of the browser |
+| `inbox.mjs` | Mailboxes and the inbox, through Stalwart's JMAP API |
+| `domains.mjs` | Adding brands and domains, and the DNS checks |
+| `cloudflare.mjs` | One-click DNS records for domains on Cloudflare |
+| `secrets.mjs` | Where secrets live: Keychain on a Mac, `data/secrets.json` elsewhere |
+| `src/` | The React app (Vite, TypeScript) |
+| `src/brandmail.mjs` | Plain text to branded email HTML |
+| `server/` | The mail server stack and `install.sh` |
+
+## Ground rules
+
+- **Secrets never reach the browser** and never go in `.env`, logs or error messages. Save them with `secrets.mjs`.
+- **Plunk and Stalwart stay unchanged.** OpenMail talks to them only over their APIs. Don't copy their code in: they are AGPL v3, and OpenMail is MIT.
+- **Users never see "Plunk" or "Stalwart"** in the interface. Say what something does ("the mail server"), not what runs it.
+- **Never touch a user's existing DNS records** (MX, SPF) without them asking. Add only what's missing.
+- **Anything that emails real people** (sending, scheduling, turning an automation on) asks for a confirm first.
+- **Keep it small.** No new dependency for what a few lines can do. Plain JavaScript on the server, no build step there.
+- **Plain words in the interface.** Short sentences, no jargon, and no em dashes.
+
+## Pull requests
+
+1. Fork, then branch from `main`.
+2. Keep each pull request to one change.
+3. Before you open it, run:
+   ```bash
+   npm run build
+   npm run lint
+   ```
+4. Describe what changed and how you checked it. Add a screenshot for anything visible, in both light and dark mode, and on a phone-width screen if it touches layout.
+5. Changed `server/install.sh`? Say how you tested it, for example on a throwaway server or a test Stalwart in Docker.
+
+## Licence
+
+By contributing, you agree that your work is released under the [MIT licence](LICENSE).
