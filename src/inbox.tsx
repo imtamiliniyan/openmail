@@ -34,6 +34,16 @@ const QUICK = ['Thanks, I got it. I will look into this today.', 'Let me check a
 
 const who = (a: Addr) => a.name || a.email
 const initials = (a: Addr) => who(a).replace(/[^\p{L}\s]/gu, '').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?'
+// Initials until the server finds a photo or logo for the sender; a miss keeps the initials.
+function Av({ a, lg }: { a: Addr; lg?: boolean }) {
+  const [ok, setOk] = useState(false)
+  return (
+    <span className={`av${lg ? ' lg' : ''}${ok ? ' pic' : ''}`} aria-hidden>
+      {initials(a)}
+      {a?.email && <img src={`/api/avatar?email=${encodeURIComponent(a.email)}`} alt="" loading="lazy" onLoad={() => setOk(true)} onError={(e) => { e.currentTarget.remove() }} style={ok ? undefined : { opacity: 0 }} />}
+    </span>
+  )
+}
 const size = (n: number) => (n > 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`)
 const remoteImages = (html: string) => (html.match(/<img\b[^>]*\bsrc\s*=\s*["']?\s*https?:/gi) || []).length
 
@@ -68,6 +78,7 @@ export function Inbox({ project }: { project: Project }) {
       if (kind === 'seen' || kind === 'unseen') { patch(i.id, { unread: kind === 'unseen' }); await post(`${path}/flags`, { seen: kind === 'seen' }) }
       else if (kind === 'flag' || kind === 'unflag') { patch(i.id, { flagged: kind === 'flag' }); await post(`${path}/flags`, { flagged: kind === 'flag' }) }
       else {
+        if (kind === 'junk' && !confirm(`Move "${i.subject || 'this email'}" from ${i.from?.name || i.from?.email || 'this sender'} to Junk?`)) return
         await post(`${path}/move`, { folder: kind })
         setItems((xs) => xs.filter((x) => x.id !== i.id))
         setOpenId(null)
@@ -110,7 +121,7 @@ export function Inbox({ project }: { project: Project }) {
             )
           })}
         </nav>
-        <p className="boxes-foot">{box === 'all' ? `${boxes.length} mailboxes on ${project.domain}` : box}</p>
+        <p className="boxes-foot">{box === 'all' ? `${boxes.length} ${boxes.length === 1 ? 'mailbox' : 'mailboxes'} on ${project.domain}` : box}</p>
       </aside>
 
       <section className="card flush msgs" aria-label="Messages">
@@ -128,7 +139,7 @@ export function Inbox({ project }: { project: Project }) {
           {list.error ? <div className="empty">{list.error}</div> : !list.data ? <div className="empty">Loading…</div> : !shown.length ? <div className="empty">Nothing in {f.label}.</div> : shown.map((i) => (
             <button key={i.id} className={`msg ${i.id === openId ? 'on' : ''} ${i.unread ? 'new' : ''}`} onClick={() => openItem(i)}>
               {i.unread && <i className="unread-dot" aria-label="Unread" />}
-              <span className="av" aria-hidden>{initials(folder === 'sent' || folder === 'drafts' ? i.to[0] || i.from : i.from)}</span>
+              <Av a={folder === 'sent' || folder === 'drafts' ? i.to[0] || i.from : i.from} />
               <span className="msg-main">
                 <span className="msg-top">
                   <b>{folder === 'sent' || folder === 'drafts' ? `To ${i.to.map(who).join(', ')}` : who(i.from)}</b>
@@ -209,7 +220,7 @@ function Reader({ project, item, folder, act, onReplied }: {
         <header className="read-head">
           <h1>{item.subject}</h1>
           <div className="sender">
-            <span className="av lg" aria-hidden>{initials(item.from)}</span>
+            <Av a={item.from} lg />
             <div className="sender-main">
               <b>{who(item.from)}</b> <span className="faint">&lt;{item.from.email}&gt;</span>
               <span className="faint small">To {(data?.to.length ? data.to : [{ email: item.mailbox }]).map(who).join(', ')}{data?.cc.length ? `, cc ${data.cc.map(who).join(', ')}` : ''}</span>

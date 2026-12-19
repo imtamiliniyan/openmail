@@ -6,7 +6,7 @@ type Step = { id: string; type: string; name: string; config: Record<string, unk
 type Flow = { id: string; name: string; enabled: boolean; triggerConfig: { eventName?: string }; createdAt: string; _count?: { steps: number; executions: number }; steps?: Step[] }
 type Item = { only?: string; delayId?: string; emailId?: string; templateId?: string; amount: number; unit: string; subject: string; text: string; was?: string }
 
-const EVENT_LABEL: Record<string, string> = { 'contact.subscribed': 'Someone subscribes', 'contact.unsubscribed': 'Someone unsubscribes' }
+const EVENT_LABEL: Record<string, string> = { 'contact.subscribed': 'Someone subscribes', 'contact.unsubscribed': 'Someone unsubscribes', purchase: 'Someone buys' }
 const label = (e?: string) => (e && EVENT_LABEL[e]) || e || 'an event'
 const waitText = (i: Item) => (i.amount ? `Wait ${i.amount} ${i.amount === 1 ? i.unit.replace(/s$/, '') : i.unit}` : 'Right away')
 
@@ -55,6 +55,7 @@ function ordered(steps: Step[]) {
 
 function Builder({ project, id, onClose }: { project: string; id: string | null; onClose: () => void }) {
   const brand = useApi<Project[]>('projects').data?.find((p) => p.id === project)
+  const [custom, setCustom] = useState(false)
   const events = (useApi<{ eventNames: string[] }>(`${project}/events/names`).data?.eventNames || []).filter((e) => !e.startsWith('email.'))
   const [flow, setFlow] = useState<Flow | null>(null)
   const [name, setName] = useState('')
@@ -161,8 +162,13 @@ function Builder({ project, id, onClose }: { project: string; id: string | null;
           <div className="add-grid">
             <label className="wide"><span>Name</span><input value={name} onChange={(e) => setName(e.target.value)} placeholder="Welcome series" /></label>
             <label className="wide"><span>Starts when</span>
-              <input list="mr-events" value={event} onChange={(e) => setEvent(e.target.value)} placeholder="contact.subscribed, trial-started, purchase…" />
-              <datalist id="mr-events">{events.map((e) => <option key={e} value={e}>{label(e)}</option>)}</datalist>
+              <select value={custom ? '__other' : event} onChange={(e) => { const v = e.target.value; setCustom(v === '__other'); if (v !== '__other') setEvent(v); else setEvent('') }}>
+                {!event && !custom && <option value="">Pick an event…</option>}
+                {[...new Set(['contact.subscribed', ...events, ...(event && !custom ? [event] : [])])].map((e) => <option key={e} value={e}>{label(e)}</option>)}
+                <option value="__other">Another event…</option>
+              </select>
+              {custom && <input value={event} onChange={(e) => setEvent(e.target.value.trim())} placeholder="Event name your app will send, e.g. signup" autoFocus />}
+              <small className="faint">{custom ? 'It starts when your app sends this event for a contact (README, section 4, Contacts).' : 'Events your app has sent so far, plus new subscribers.'}</small>
             </label>
             <label><span>From name</span><input value={from.name} onChange={(e) => setFrom({ ...from, name: e.target.value })} placeholder={brand?.name} /></label>
             <label><span>From address</span>

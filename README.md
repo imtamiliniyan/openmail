@@ -132,6 +132,32 @@ Emails are written as plain text: a blank line starts a paragraph, `[Text](https
 
 Run `npm start` and `npm run dev` together, then open http://localhost:5180 for live editing. `npm run build` rebuilds what `npm start` serves.
 
+## Contacts and footers
+
+- **Audience, Import CSV:** a file with an `email` column, an optional `subscribed` column (yes or no), and any other columns saved on the contact for segments. Up to 5 MB; existing contacts are updated. **Add contact** adds one by hand, and **Remove** deletes one.
+- **Settings, Footer** (on each brand): a few lines under every campaign and automation email, like the postal address marketing email needs in many countries. The mail server adds the unsubscribe link below it.
+- **Settings, AI agents, Mailboxes agents can read:** tick a mailbox to let AI agents read it. Every mailbox is private until you do.
+
+## AI agents (MCP)
+
+`mcp.mjs` is an MCP server, so Claude, Cursor or any agent that supports MCP can draft campaigns and automations for you. It talks to a running OpenMail over its API and needs no extra packages.
+
+Agents can list brands, segments, campaigns and automations, read them, create and edit draft campaigns, and create automations (switched off). They can read mail only in mailboxes you tick in Settings (all are private until then), and never change settings. They can't send, schedule, send test emails or turn an automation on: those stay in OpenMail, where you confirm them.
+
+Claude Code:
+
+```bash
+claude mcp add openmail -- node /path/to/openmail/mcp.mjs
+```
+
+Claude Desktop, Cursor and others, in the app's MCP settings file:
+
+```json
+{ "mcpServers": { "openmail": { "command": "node", "args": ["/path/to/openmail/mcp.mjs"] } } }
+```
+
+OpenMail must be running (`npm start`). For an OpenMail hosted behind a password, also set `OPENMAIL_URL`, `OPENMAIL_USER` and `OPENMAIL_PASSWORD` in the server's `env`. Settings, AI agents shows the exact command for your setup.
+
 ## Contributing
 
 Fixes, docs and features are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).

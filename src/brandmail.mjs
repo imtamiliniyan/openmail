@@ -14,6 +14,10 @@ const pill = (bg, fg, pad) => (t, u) =>
 // with {{body}} and {{subject}} where they go), and optionally signName plus signature (HTML used when the last
 // paragraph is exactly signName). Brands without a style get the plain look below.
 let STYLES = {}
+// Each brand's footer text (Settings), shown small under every email it writes, above the mail server's unsubscribe line.
+let FOOTERS = {}
+export function setFooters(footers) { FOOTERS = footers || {} }
+const FOOTER = 'margin:28px 0 0;padding-top:16px;border-top:1px solid #e5e5ea;font:12px/1.6 -apple-system,Segoe UI,sans-serif;color:#86868b'
 export function setStyles(styles) { STYLES = styles || {} }
 
 // The plain look, for brands without a style.
@@ -40,7 +44,7 @@ export function render(text, brand, subject = '') {
     if (!m) return `<p style="${b.p}">${inline(p, b)}</p>`
     const rest = p.slice(0, m.index).trim()
     return (rest ? `<p style="${b.p}">${inline(rest, b)}</p>` : '') + b.button(m[1], m[2])
-  }).join('\n')
+  }).join('\n') + (FOOTERS[brand]?.trim() ? `\n<p style="${FOOTER}">${inline(FOOTERS[brand].trim(), { ...b, a: 'color:#86868b' })}</p>` : '')
   const mark = `<!--openmail:${encodeURIComponent(text.trim()).replace(/-/g, '%2D')}-->`
   return mark + (b.page ? b.page.replace('{{subject}}', () => esc(subject)).replace('{{body}}', () => body) : `<div>${body}</div>`)
 }

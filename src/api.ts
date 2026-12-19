@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 
-export type Project = { id: string; name: string; domain: string; mailboxes?: string[]; logo?: string; style?: object }
+export type Project = { id: string; name: string; domain: string; mailboxes?: string[]; logo?: string; style?: object; footer?: string; agentMailboxes?: string[] }
 
 // Fetch JSON from our own server, which adds the Plunk key for the project.
 export function useApi<T>(path: string | null, rev = 0) {
@@ -37,3 +37,4 @@ export const fmtTime = (iso: string) => {
   const today = new Date().toDateString() === d.toDateString()
   return today ? d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : fmtDate(iso)
 }
+

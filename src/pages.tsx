@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { render, sourceText, stripMark } from './brandmail.mjs'
+import { SegmentEditor } from './segments'
 import { useApi, post, type Project, pct, fmtPct, fmtNum, fmtDate, fmtTime } from './api'
 
 type Rates = { sent: number; delivered: number; opened: number; clicked: number; bounced: number; complained: number; unsubscribed: number; deliveryRate: number; openRate: number; clickRate: number; bounceRate: number }
@@ -510,7 +511,8 @@ export const preview = (html: string) => html.replace(/\{\{\s*\w+\s*\|\s*default
 
 export function Audience({ project }: { project: string }) {
   const [tab, setTab] = useState<'contacts' | 'segments'>('contacts')
-  const segs = useApi<Segment[]>(`${project}/segments`)
+  const [segRev, setSegRev] = useState(0)
+  const segs = useApi<Segment[]>(`${project}/segments`, segRev)
   const count = useApi<{ total: number }>(`${project}/contacts?limit=1`)
   return (
     <>
@@ -519,8 +521,68 @@ export function Audience({ project }: { project: string }) {
         <button role="tab" aria-selected={tab === 'contacts'} onClick={() => setTab('contacts')}>Contacts <small>{count.data?.total ?? ''}</small></button>
         <button role="tab" aria-selected={tab === 'segments'} onClick={() => setTab('segments')}>Segments <small>{segs.data?.length ?? ''}</small></button>
       </div>
-      {tab === 'contacts' ? <Contacts project={project} /> : <Segments state={segs} />}
+      {tab === 'contacts' ? <Contacts project={project} /> : <Segments state={segs} project={project} onChange={() => setSegRev((r) => r + 1)} />}
     </>
+  )
+}
+
+function AddContact({ project, onDone, onCancel }: { project: string; onDone: () => void; onCancel: () => void }) {
+  const [f, setF] = useState({ email: '', firstName: '', subscribed: true })
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault(); setBusy(true); setErr('')
+    try { await post(`${project}/contacts`, { email: f.email.trim(), subscribed: f.subscribed, data: f.firstName.trim() ? { firstName: f.firstName.trim() } : {} }); onDone() }
+    catch (e) { setErr((e as Error).message) } finally { setBusy(false) }
+  }
+  return (
+    <form className="add-domain contact-form" onSubmit={save}>
+      <div className="add-grid">
+        <label><span>Email</span><input type="email" required value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} disabled={busy} autoFocus /></label>
+        <label><span>First name (optional)</span><input value={f.firstName} onChange={(e) => setF({ ...f, firstName: e.target.value })} disabled={busy} /></label>
+      </div>
+      <label className="check small"><input type="checkbox" checked={f.subscribed} onChange={(e) => setF({ ...f, subscribed: e.target.checked })} /> They agreed to get marketing email (campaigns go only to subscribed contacts)</label>
+      {err && <p className="bad small">{err}</p>}
+      <div className="add-actions">
+        <button className="pill" disabled={busy || !f.email.trim()}>{busy ? 'Adding…' : 'Add contact'}</button>
+        <button type="button" className="ghost sm" onClick={onCancel}>Cancel</button>
+      </div>
+    </form>
+  )
+}
+
+// CSV import: OpenMail passes the file to the mail server, which imports it in the background.
+function ImportContacts({ project, onDone, onCancel }: { project: string; onDone: () => void; onCancel: () => void }) {
+  const [file, setFile] = useState<File | null>(null)
+  const [ok, setOk] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState<{ ok?: string; err?: string }>({})
+  const send = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!file) return
+    if (file.size > 5e6) return setMsg({ err: 'That file is over 5 MB. Split it into smaller files.' })
+    setBusy(true); setMsg({})
+    try {
+      const r = await fetch(`/api/${project}/contacts/import`, { method: 'POST', headers: { 'content-type': 'text/csv' }, body: await file.text() })
+      const j = await r.json().catch(() => ({}))
+      if (!r.ok) throw new Error(j.error?.message || j.error || j.message || `Import failed (${r.status})`)
+      setMsg({ ok: 'Importing. New contacts show up here within a minute; rows without a valid email are skipped.' })
+      setFile(null); setOk(false)
+      setTimeout(onDone, 4000); setTimeout(onDone, 15000)
+    } catch (e) { setMsg({ err: (e as Error).message }) } finally { setBusy(false) }
+  }
+  return (
+    <form className="add-domain contact-form" onSubmit={send}>
+      <p className="small">A CSV file with an <b>email</b> column. Optional: <b>subscribed</b> (yes or no). Every other column, like firstname or plan, is saved on the contact for segments. Existing contacts are updated, not duplicated.</p>
+      <input type="file" accept=".csv,text/csv" onChange={(e) => { setFile(e.target.files?.[0] || null); setMsg({}) }} disabled={busy} aria-label="CSV file" />
+      <label className="check small"><input type="checkbox" checked={ok} onChange={(e) => setOk(e.target.checked)} /> Everyone in this file agreed to get email from this brand</label>
+      {msg.err && <p className="bad small">{msg.err}</p>}
+      {msg.ok && <p className="ok-text small">{msg.ok}</p>}
+      <div className="add-actions">
+        <button className="pill" disabled={busy || !file || !ok}>{busy ? 'Uploading…' : 'Import'}</button>
+        <button type="button" className="ghost sm" onClick={onCancel}>Close</button>
+      </div>
+    </form>
   )
 }
 
@@ -531,17 +593,30 @@ function Contacts({ project }: { project: string }) {
   const qs = new URLSearchParams({ limit: '25' })
   if (search) qs.set('search', search)
   if (cursors.length) qs.set('cursor', cursors.at(-1)!)
-  const { data, error, loading } = useApi<{ data: Contact[]; total: number; cursor: string; hasMore: boolean }>(`${project}/contacts?${qs}`)
+  const [rev, setRev] = useState(0)
+  const { data, error, loading } = useApi<{ data: Contact[]; total: number; cursor: string; hasMore: boolean }>(`${project}/contacts?${qs}`, rev)
+  const [panel, setPanel] = useState<'' | 'add' | 'import'>('')
+  const refresh = () => setRev((r) => r + 1)
+  const remove = async (c: Contact) => {
+    if (!confirm(`Remove ${c.email} from this brand's contacts? Their history goes with them.`)) return
+    await post(`${project}/contacts/${c.id}`, {}, 'DELETE'); refresh()
+  }
 
   return (
     <section className="card flush">
       <form className="search" onSubmit={(e) => { e.preventDefault(); setCursors([]); setSearch(q.trim()) }}>
         <input type="search" placeholder="Search by email" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search contacts" />
         {data && <span className="faint small">{fmtNum(data.total)} {search ? 'found' : 'contacts'}</span>}
+        <span className="search-actions">
+          <button type="button" className={`ghost sm ${panel === 'add' ? 'on' : ''}`} onClick={() => setPanel(panel === 'add' ? '' : 'add')}>Add contact</button>
+          <button type="button" className={`ghost sm ${panel === 'import' ? 'on' : ''}`} onClick={() => setPanel(panel === 'import' ? '' : 'import')}>Import CSV</button>
+        </span>
       </form>
+      {panel === 'add' && <AddContact project={project} onDone={() => { setPanel(''); refresh() }} onCancel={() => setPanel('')} />}
+      {panel === 'import' && <ImportContacts project={project} onDone={refresh} onCancel={() => setPanel('')} />}
       {error ? <Failed error={error} /> : !data ? <Loading /> : !data.data.length ? <div className="empty">No contacts match.</div> : (
         <table className="table">
-          <thead><tr><th>Contact</th><th>Status</th><th>Tags</th><th className="r">Added</th></tr></thead>
+          <thead><tr><th>Contact</th><th>Status</th><th>Tags</th><th className="r">Added</th><th aria-label="Actions" /></tr></thead>
           <tbody>
             {data.data.map((c) => (
               <tr key={c.id} className="static">
@@ -549,6 +624,7 @@ function Contacts({ project }: { project: string }) {
                 <td><span className={`pill-s ${c.subscribed ? 'sent' : 'draft'}`}>{c.subscribed ? 'Subscribed' : 'Not subscribed'}</span></td>
                 <td>{Object.entries(c.data || {}).filter(([k, v]) => k !== 'firstName' && v !== 'none').map(([k, v]) => <span key={k} className="chip">{k}: {v}</span>)}</td>
                 <td className="r faint">{fmtDate(c.createdAt)}</td>
+                <td className="r"><button className="link-btn faint" onClick={() => remove(c)} aria-label={`Remove ${c.email}`}>Remove</button></td>
               </tr>
             ))}
           </tbody>
@@ -562,25 +638,37 @@ function Contacts({ project }: { project: string }) {
   )
 }
 
-function Segments({ state }: { state: { data?: Segment[]; error?: string } }) {
+function Segments({ state, project, onChange }: { state: { data?: Segment[]; error?: string }; project: string; onChange: () => void }) {
   const [openId, setOpenId] = useState<string | null>(null)
+  const [editing, setEditing] = useState<'new' | string | null>(null)
+  useEffect(() => { setEditing(null); setOpenId(null) }, [project])
   if (state.error) return <Failed error={state.error} />
   if (!state.data) return <Loading />
   const open = state.data.find((s) => s.id === openId) || state.data[0]
-  if (!open) return <div className="card empty">No segments yet.</div>
+  const done = (id?: string) => { setEditing(null); if (id) setOpenId(id); onChange() }
   return (
     <div className="split">
       <section className="card flush list">
+        <button className="list-add" onClick={() => setEditing('new')}>+ New segment</button>
         {state.data.map((s) => (
-          <button key={s.id} className={open.id === s.id ? 'on' : ''} onClick={() => setOpenId(s.id)}>
+          <button key={s.id} className={open?.id === s.id && editing !== 'new' ? 'on' : ''} onClick={() => { setOpenId(s.id); setEditing(null) }}>
             <span>{s.name}</span><b className="num">{fmtNum(s.memberCount)}</b>
           </button>
         ))}
       </section>
       <section className="card">
-        <div className="card-head"><h2>{open.name}</h2></div>
-        <p className="faint small">{fmtNum(open.memberCount)} people, {open.type === 'DYNAMIC' ? 'keeps itself up to date' : 'fixed list'}</p>
-        {open.condition && <div className="rule"><Rule c={open.condition} /></div>}
+        {editing ? (
+          <>
+            <div className="card-head"><h2>{editing === 'new' ? 'New segment' : `Edit ${open?.name}`}</h2></div>
+            <SegmentEditor key={editing} project={project} seg={editing === 'new' ? null : open || null} others={state.data.filter((s) => s.id !== editing && s.type === 'DYNAMIC')} onDone={done} />
+          </>
+        ) : open ? (
+          <>
+            <div className="card-head"><h2>{open.name}</h2><button className="ghost sm" onClick={() => setEditing(open.id)}>Edit</button></div>
+            <p className="faint small">{fmtNum(open.memberCount)} people, {open.type === 'DYNAMIC' ? 'keeps itself up to date' : 'fixed list'}</p>
+            {open.condition && <div className="rule"><Rule c={open.condition} /></div>}
+          </>
+        ) : <div className="empty">No segments yet. Make one to target a campaign.</div>}
       </section>
     </div>
   )

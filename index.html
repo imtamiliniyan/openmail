@@ -9,6 +9,7 @@
       // Set the theme before the first paint so there is no flash.
       const t = localStorage.getItem('theme') || 'system'
       document.documentElement.dataset.theme = t === 'system' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : t
+      document.documentElement.dataset.accent = localStorage.getItem('accent') || 'mono'
     </script>
   </head>
   <body>

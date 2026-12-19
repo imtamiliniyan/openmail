@@ -21,14 +21,28 @@ export function useTheme() {
     media.addEventListener('change', apply)
     return () => media.removeEventListener('change', apply)
   }, [choice])
-  return { choice, dark, set: setChoice, toggle: () => setChoice(dark ? 'light' : 'dark') }
+  const [accent, setAccent] = useState(() => localStorage.getItem('accent') || 'mono')
+  useEffect(() => { document.documentElement.dataset.accent = accent; localStorage.setItem('accent', accent) }, [accent])
+  return { choice, dark, set: setChoice, toggle: () => setChoice(dark ? 'light' : 'dark'), accent, setAccent }
 }
+
+// Accent themes: the colour of buttons, selection and the active page, with surfaces tinted to match.
+export const ACCENTS: [string, string][] = [['mono', 'Mono'], ['ocean', 'Ocean'], ['indigo', 'Indigo'], ['forest', 'Forest'], ['amber', 'Amber'], ['rose', 'Rose'], ['grape', 'Grape']]
 export type Theme = ReturnType<typeof useTheme>
 
 type Counts = { address: string; folders: Record<string, { total: number; unread: number }> }[]
 
 export function Settings({ projects, theme, onChange }: { projects: Project[]; theme: Theme; onChange: () => void }) {
-  const [addingDomain, setAddingDomain] = useState(false)
+  // #settings/add-domain (from the brand menu) opens the Add domain form straight away.
+  const wantsAdd = () => location.hash === '#settings/add-domain'
+  const [addingDomain, setAddingDomain] = useState(wantsAdd)
+  const domainsRef = useRef<HTMLElement>(null)
+  useEffect(() => {
+    const on = () => { if (!wantsAdd()) return; history.replaceState(null, '', '#settings'); setAddingDomain(true); domainsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }
+    on()
+    addEventListener('hashchange', on)
+    return () => removeEventListener('hashchange', on)
+  }, [])
   const [openDns, setOpenDns] = useState('')
   return (
     <>
@@ -37,7 +51,13 @@ export function Settings({ projects, theme, onChange }: { projects: Project[]; t
       <section className="card settings-sec">
         <div>
           <h2>Appearance</h2>
-          <p className="faint small">Light, dark, or follow your Mac. The button at the bottom of the sidebar switches it too.</p>
+          <p className="faint small">Light, dark, or follow your Mac, plus a colour theme. The button at the bottom of the sidebar switches light and dark too.</p>
+          <div className="swatches" role="radiogroup" aria-label="Colour theme">
+            {ACCENTS.map(([id, name]) => (
+              <button key={id} role="radio" aria-checked={theme.accent === id} data-swatch={id} title={name} aria-label={name} onClick={() => theme.setAccent(id)} />
+            ))}
+            <span className="small faint">{ACCENTS.find(([id]) => id === theme.accent)?.[1]}</span>
+          </div>
         </div>
         <div className="tabs" role="radiogroup" aria-label="Theme">
           {(['light', 'dark', 'system'] as Choice[]).map((c) => (
@@ -48,7 +68,7 @@ export function Settings({ projects, theme, onChange }: { projects: Project[]; t
         </div>
       </section>
 
-      <section className="card">
+      <section className="card" ref={domainsRef}>
         <div className="card-head">
           <div>
             <h2>Domains and mailboxes</h2>
@@ -63,6 +83,7 @@ export function Settings({ projects, theme, onChange }: { projects: Project[]; t
       </section>
 
       <CloudflareCard />
+      <AgentsCard projects={projects} onChange={onChange} />
     </>
   )
 }
@@ -71,6 +92,7 @@ function DomainRow({ project, onChange, dnsOpen, onDns }: { project: Project; on
   const { data, error } = useApi<Counts>(`inbox/${project.id}/folders`, project.mailboxes?.length)
   const [adding, setAdding] = useState(false)
   const [added, setAdded] = useState('')
+  const [footerOpen, setFooterOpen] = useState(false)
   const status = (address: string) => (error ? 'error' : !data ? 'checking' : data.some((c) => c.address === address) ? 'ok' : 'error')
   return (
     <div className="domain">
@@ -81,9 +103,11 @@ function DomainRow({ project, onChange, dnsOpen, onDns }: { project: Project; on
         </div>
         <span className="pill-s sent">Sending connected</span>
         <button className={`ghost sm ${dnsOpen ? 'on' : ''}`} onClick={onDns} aria-expanded={dnsOpen}>DNS</button>
+        <button className={`ghost sm ${footerOpen ? 'on' : ''}`} onClick={() => setFooterOpen(!footerOpen)} aria-expanded={footerOpen}>Footer</button>
         {!adding && <button className="ghost sm" onClick={() => { setAdding(true); setAdded('') }}>Add mailbox</button>}
       </div>
       {dnsOpen && <DnsPanel project={project} />}
+      {footerOpen && <FooterEditor project={project} onSaved={() => { setFooterOpen(false); onChange() }} />}
       {adding && <AddMailbox project={project} onCancel={() => setAdding(false)} onDone={(a) => { setAdding(false); setAdded(a); onChange() }} />}
       {added && <p className="add-note small">{added} is ready. OpenMail saved its password, so it's ready in Inbox. To add it to a mail app too, use IMAP and SMTP on your mail host.</p>}
       <ul className="rows">
@@ -101,6 +125,26 @@ function DomainRow({ project, onChange, dnsOpen, onDns }: { project: Project; on
         {!project.mailboxes?.length && <li><span className="faint">No mailboxes connected</span><span /><span /></li>}
       </ul>
     </div>
+  )
+}
+
+// The brand's footer: a few small lines under every campaign and automation email, like a postal address.
+function FooterEditor({ project, onSaved }: { project: Project; onSaved: () => void }) {
+  const [text, setText] = useState(project.footer || '')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault(); setBusy(true); setErr('')
+    try { await post('settings/footer', { project: project.id, text }); onSaved() } catch (e) { setErr((e as Error).message) } finally { setBusy(false) }
+  }
+  return (
+    <form className="add-domain footer-form" onSubmit={save}>
+      <p className="small">Shown small at the bottom of every {project.name} campaign and automation email, above the unsubscribe link the mail server adds. Marketing email needs a postal address in many countries (US CAN-SPAM, for one). Links work as [label](https://...).</p>
+      <textarea rows={3} maxLength={1000} value={text} onChange={(e) => setText(e.target.value)} disabled={busy} placeholder={`${project.name}, 123 Main Street, City, Country\nFollow us: [X](https://x.com/yourbrand)`} aria-label={`${project.name} email footer`} />
+      <p className="faint small">Applies to emails written from now on, and to drafts and automations when you next save them. Emails already sent don't change.</p>
+      {err && <p className="bad small">{err}</p>}
+      <div className="add-actions"><button className="pill" disabled={busy}>{busy ? 'Saving…' : 'Save footer'}</button></div>
+    </form>
   )
 }
 
@@ -235,6 +279,54 @@ function CloudflareCard() {
           <p className="faint small">The token is saved with OpenMail's other secrets and never reaches this page again.</p>
         </form>
       )}
+    </section>
+  )
+}
+
+// Setup for AI agents (Claude, Cursor and others) through OpenMail's MCP server, mcp.mjs.
+function AgentsCard({ projects, onChange }: { projects: Project[]; onChange: () => void }) {
+  const [busy, setBusy] = useState('')
+  const allow = async (m: string, on: boolean) => { setBusy(m); try { await post('settings/agent-access', { address: m, allowed: on }); onChange() } finally { setBusy('') } }
+  const server = useApi<{ path: string }>('settings/mcp').data
+  const [tab, setTab] = useState<'code' | 'json'>('code')
+  const [copied, setCopied] = useState(false)
+  const local = ['localhost', '127.0.0.1'].includes(location.hostname)
+  // Hosted OpenMail: the agent runs mcp.mjs from a copy of OpenMail on the user's computer and signs in to this address.
+  const path = local ? server?.path || 'mcp.mjs' : '/path/to/openmail/mcp.mjs'
+  const env: Record<string, string> = local ? {} : { OPENMAIL_URL: location.origin, OPENMAIL_USER: 'your username', OPENMAIL_PASSWORD: 'your password' }
+  const q = (v: string) => (/[\s']/.test(v) ? `'${v}'` : v)
+  const text = tab === 'code'
+    ? ['claude mcp add openmail', ...Object.entries(env).map(([k, v]) => `-e ${k}=${q(v)}`), '--', 'node', q(path)].join(' ')
+    : JSON.stringify({ mcpServers: { openmail: { command: 'node', args: [path], ...(local ? {} : { env }) } } }, null, 2)
+  const copy = () => navigator.clipboard.writeText(text).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1200) })
+  return (
+    <section className="card">
+      <div className="card-head">
+        <div>
+          <h2>AI agents</h2>
+          <p className="faint small">Let Claude, Cursor or any agent that supports MCP draft campaigns and automations for you, and read mail only in the mailboxes you tick below. Agents only make drafts: sending, scheduling, test emails and turning an automation on stay here, with you. They can't read private mailboxes or change settings.</p>
+        </div>
+      </div>
+      <div className="tabs" role="tablist" aria-label="Agent">
+        <button role="tab" aria-selected={tab === 'code'} onClick={() => setTab('code')}>Claude Code</button>
+        <button role="tab" aria-selected={tab === 'json'} onClick={() => setTab('json')}>Claude Desktop, Cursor and others</button>
+      </div>
+      <p className="faint small">{tab === 'code' ? 'Run this in a terminal:' : 'Add this to the app\'s MCP settings file (in Claude Desktop: Settings, Developer, Edit Config), then restart the app:'}</p>
+      <div className="code-block">
+        <pre>{text}</pre>
+        <button className="ghost sm" onClick={copy}>{copied ? 'Copied' : 'Copy'}</button>
+      </div>
+      {!local && <p className="faint small">This OpenMail is online, so the agent needs a copy of OpenMail on your computer (for mcp.mjs) and your OpenMail login. Replace the path and the username and password above.</p>}
+      <h3 className="sub-h">Mailboxes agents can read</h3>
+      <p className="faint small">All mailboxes are private to agents until you tick them. Personal mail can stay unticked.</p>
+      <div className="agent-boxes">
+        {projects.flatMap((p) => (p.mailboxes || []).map((m) => (
+          <label key={m} className="check small">
+            <input type="checkbox" checked={!!p.agentMailboxes?.includes(m)} disabled={busy === m} onChange={(e) => allow(m, e.target.checked)} /> {m}
+          </label>
+        )))}
+      </div>
+      <p className="faint small">Then ask your agent things like "Draft a campaign for Kiiwi about the new release, to the Buyers segment" or "Make a 3-email welcome series that starts on signup".</p>
     </section>
   )
 }

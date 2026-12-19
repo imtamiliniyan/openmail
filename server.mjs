@@ -7,6 +7,7 @@ import * as inbox from './inbox.mjs'
 import * as domains from './domains.mjs'
 import * as cloudflare from './cloudflare.mjs'
 import * as secrets from './secrets.mjs'
+import * as avatars from './avatars.mjs'
 
 // Settings come from .env (see .env.example), which start.sh loads.
 for (const v of ['PLUNK_API', 'MAIL_HOST']) if (!process.env[v]) { console.error(`OpenMail: set ${v} in .env (see .env.example)`); process.exit(1) }
@@ -25,6 +26,14 @@ try { brands = JSON.parse(await readFile(BRANDS, 'utf8')) } catch {}
 let styles = {}
 try { styles = JSON.parse(await readFile(join(import.meta.dirname, 'data', 'email-styles.json'), 'utf8')) } catch {}
 const saveBrands = async () => { await mkdir(join(import.meta.dirname, 'data'), { recursive: true }); await writeFile(BRANDS, JSON.stringify(brands)) }
+// Settings made in the app: which mailboxes AI agents may read, and each brand's email footer. data/settings.json.
+const SETTINGS = join(import.meta.dirname, 'data', 'settings.json')
+let settings = { agentMailboxes: [], footers: {} }
+try { settings = { ...settings, ...JSON.parse(await readFile(SETTINGS, 'utf8')) } } catch {}
+const saveSettings = async () => { await mkdir(join(import.meta.dirname, 'data'), { recursive: true }); await writeFile(SETTINGS, JSON.stringify(settings, null, 2)) }
+// Requests from OpenMail's MCP server (mcp.mjs) for an AI agent. Agents draft only, and read only mailboxes switched on for them.
+const fromAgent = (req) => req.headers['x-openmail-client'] === 'mcp'
+const AGENT_WRITES = { POST: /^(campaigns|workflows(\/[\w-]+\/steps)?|templates)$/, PUT: /^campaigns\/[\w-]+$/ }
 const LOGO = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/
 
 // Brands from OPENMAIL_PROJECTS="id:Name:domain,..." (optional), keys from PLUNK_KEY_<ID> or the secret store.
@@ -49,15 +58,36 @@ const send = (res, code, body, type = 'application/json') => {
   res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body))
 }
 
-const readBody = (req) => new Promise((ok, fail) => {
+const readBody = (req, limit = 1e6) => new Promise((ok, fail) => {
   let b = ''
-  req.on('data', (c) => { b += c; if (b.length > 1e6) req.destroy() })
+  req.on('data', (c) => { b += c; if (b.length > limit) req.destroy() })
   req.on('end', () => ok(b)).on('error', fail)
 })
 
 createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x')
-  if (url.pathname === '/api/projects') return send(res, 200, projects.map((p) => ({ ...p, mailboxes: inbox.mailboxesFor(p.domain), logo: brands[p.id], style: styles[p.id] })))
+  if (url.pathname === '/api/projects') return send(res, 200, projects.map((p) => ({ ...p, mailboxes: inbox.mailboxesFor(p.domain), logo: brands[p.id], style: styles[p.id], footer: settings.footers[p.id] || '', agentMailboxes: inbox.mailboxesFor(p.domain).filter((m) => settings.agentMailboxes.includes(m)) })))
+  // Everything below /api/settings changes OpenMail itself: never for agents.
+  if (fromAgent(req) && url.pathname.startsWith('/api/settings')) return send(res, 403, { error: 'Agents can\'t change settings' })
+  if (url.pathname === '/api/settings/footer') {
+    if (req.method !== 'POST') return send(res, 405, { error: 'not allowed' })
+    if (!sameOrigin(req) || !req.headers['content-type']?.startsWith('application/json')) return send(res, 403, { error: 'forbidden' })
+    const { project, text } = JSON.parse((await readBody(req)) || '{}')
+    if (!projects.some((p) => p.id === project)) return send(res, 404, { error: 'unknown project' })
+    if (typeof text !== 'string' || text.length > 1000) return send(res, 400, { error: 'Keep the footer under 1000 characters' })
+    if (text.trim()) settings.footers[project] = text.trim(); else delete settings.footers[project]
+    await saveSettings()
+    return send(res, 200, { ok: true })
+  }
+  if (url.pathname === '/api/settings/agent-access') {
+    if (req.method !== 'POST') return send(res, 405, { error: 'not allowed' })
+    if (!sameOrigin(req) || !req.headers['content-type']?.startsWith('application/json')) return send(res, 403, { error: 'forbidden' })
+    const { address, allowed } = JSON.parse((await readBody(req)) || '{}')
+    if (!projects.some((p) => inbox.mailboxesFor(p.domain).includes(address))) return send(res, 404, { error: 'unknown mailbox' })
+    settings.agentMailboxes = settings.agentMailboxes.filter((m) => m !== address).concat(allowed ? [address] : [])
+    await saveSettings()
+    return send(res, 200, { ok: true })
+  }
 
   // Settings: set or clear a brand's logo. The page resizes it first, so it arrives small.
   if (url.pathname === '/api/settings/logo') {
@@ -89,6 +119,14 @@ createServer(async (req, res) => {
     }
   }
   // Settings: Cloudflare token, and adding a domain's missing records with it.
+  // Where the MCP server for AI agents lives, for the setup steps in Settings.
+  if (url.pathname === '/api/avatar') {
+    const img = await avatars.get(url.searchParams.get('email'))
+    if (!img) { res.writeHead(404, { 'cache-control': 'private, max-age=86400' }); return res.end() }
+    res.writeHead(200, { 'content-type': img.type, 'cache-control': 'private, max-age=604800', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'" })
+    return res.end(img.body)
+  }
+  if (url.pathname === '/api/settings/mcp') return send(res, 200, { path: join(import.meta.dirname, 'mcp.mjs') })
   if (url.pathname === '/api/settings/cloudflare' && req.method === 'GET') return send(res, 200, await cloudflare.status())
   const cfPath = url.pathname.match(/^\/api\/settings\/(cloudflare|dns\/([a-z0-9-]+)\/apply)$/)
   if (cfPath && req.method === 'POST') {
@@ -136,13 +174,16 @@ createServer(async (req, res) => {
     const project = projects.find((p) => p.id === pid)
     if (!project) return send(res, 404, { error: 'unknown project' })
     if (address && !inbox.mailboxesFor(project.domain).includes(address)) return send(res, 404, { error: 'unknown mailbox' })
+    const agent = fromAgent(req)
+    if (agent && (req.method !== 'GET' || blobId)) return send(res, 403, { error: 'Agents can only read mail' })
+    if (agent && address && !settings.agentMailboxes.includes(address)) return send(res, 403, { error: `${address} is private: switch it on for AI agents in OpenMail Settings first` })
     // Writes only from our own page: blocks other sites posting to localhost.
     if (req.method !== 'GET' && (!sameOrigin(req) || !req.headers['content-type']?.startsWith('application/json')))
       return send(res, 403, { error: 'forbidden' })
     try {
       if (req.method === 'GET') {
-        if (foldersPath) return send(res, 200, await inbox.folders(project.domain))
-        if (!address) return send(res, 200, await inbox.list(project.domain, url.searchParams.get('folder') || 'inbox'))
+        if (foldersPath) return send(res, 200, (await inbox.folders(project.domain)).filter((c) => !agent || settings.agentMailboxes.includes(c.address)))
+        if (!address) return send(res, 200, (await inbox.list(project.domain, url.searchParams.get('folder') || 'inbox')).filter((i) => !agent || settings.agentMailboxes.includes(i.mailbox)))
         if (blobId) {
           const name = url.searchParams.get('name') || 'attachment'
           const r = await inbox.download(address, blobId, name, url.searchParams.get('type'))
@@ -170,22 +211,31 @@ createServer(async (req, res) => {
 
   const m = url.pathname.match(/^\/api\/([a-z0-9-]+)\/(.+)$/)
   if (m) {
-    // Reads pass through. Writes only for campaigns, automations (workflows and their steps) and their email templates.
+    // Reads pass through. Writes only for campaigns, automations (workflows and their steps), their email templates, segments and contacts.
     const write = req.method !== 'GET'
     if (write) {
       const allowed = {
-        POST: /^(campaigns(\/[\w-]+\/(test|send|cancel|duplicate))?|workflows(\/[\w-]+\/steps)?|templates)$/,
+        POST: /^(campaigns(\/[\w-]+\/(test|send|cancel|duplicate))?|workflows(\/[\w-]+\/steps)?|templates|segments|contacts(\/import)?)$/,
         PUT: /^campaigns\/[\w-]+$/,
-        PATCH: /^(workflows\/[\w-]+(\/steps\/[\w-]+)?|templates\/[\w-]+)$/,
-        DELETE: /^(campaigns|workflows|templates)\/[\w-]+$/,
+        PATCH: /^(workflows\/[\w-]+(\/steps\/[\w-]+)?|templates\/[\w-]+|segments\/[\w-]+)$/,
+        DELETE: /^(campaigns|workflows|templates|segments|contacts)\/[\w-]+$/,
       }
-      const ok = allowed[req.method]?.test(m[2])
+      const ok = (fromAgent(req) ? AGENT_WRITES : allowed)[req.method]?.test(m[2])
       if (!ok) return send(res, 405, { error: 'not allowed' })
-      if (!sameOrigin(req) || !req.headers['content-type']?.startsWith('application/json'))
+      if (!sameOrigin(req) || !req.headers['content-type']?.startsWith(m[2] === 'contacts/import' ? 'text/csv' : 'application/json'))
         return send(res, 403, { error: 'forbidden' })
     }
     const key = projects.some((p) => p.id === m[1]) && process.env[`PLUNK_KEY_${m[1].toUpperCase()}`]
     if (!key) return send(res, 404, { error: 'unknown project' })
+    // Contact import: the page sends the CSV as text, Plunk wants it as a file upload. It parses it and imports in the background.
+    if (m[2] === 'contacts/import' && req.method === 'POST') {
+      const form = new FormData()
+      form.append('file', new Blob([await readBody(req, 5e6)], { type: 'text/csv' }), 'contacts.csv')
+      try {
+        const r = await fetch(`${PLUNK}/contacts/import`, { method: 'POST', headers: { authorization: `Bearer ${key}` }, body: form })
+        return send(res, r.status, await r.text())
+      } catch { return send(res, 502, { error: 'Plunk did not answer' }) }
+    }
     // Plunk's campaign test only reaches its own logins, so a test goes out as a one-off email to any address.
     const test = write && m[2].match(/^campaigns\/([\w-]+)\/test$/)
     if (test) {

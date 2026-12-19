@@ -34,6 +34,7 @@ Then open http://localhost:5180. `npm start` serves the API on 8787, and the dev
 | `inbox.mjs` | Mailboxes and the inbox, through Stalwart's JMAP API |
 | `domains.mjs` | Adding brands and domains, and the DNS checks |
 | `cloudflare.mjs` | One-click DNS records for domains on Cloudflare |
+| `mcp.mjs` | MCP server for AI agents: drafts campaigns and automations through OpenMail's API |
 | `secrets.mjs` | Where secrets live: Keychain on a Mac, `data/secrets.json` elsewhere |
 | `src/` | The React app (Vite, TypeScript) |
 | `src/brandmail.mjs` | Plain text to branded email HTML |

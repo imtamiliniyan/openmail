@@ -4,7 +4,7 @@ import { Overview, Campaigns, Audience } from './pages'
 import { Automations } from './automations'
 import { Inbox } from './inbox'
 import { Settings, useTheme } from './settings'
-import { setStyles } from './brandmail.mjs'
+import { setStyles, setFooters } from './brandmail.mjs'
 
 type Stats = { current: { bounceRate: number; complaintRate: number; deliveryRate: number; unsubscribeRate: number; sent: number } }
 
@@ -18,8 +18,8 @@ type Page = (typeof NAV)[number]['items'][number]['id'] | 'settings'
 export function Icon({ name }: { name: string }) {
   const d: Record<string, string> = {
     grid: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
-    send: 'M21 3 3 10.5l7 2.5 2.5 7L21 3ZM10 13l4.5-4.5',
-    flow: 'M6 3.5v4M6 16.5v4M6 7.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5Zm0 5v4m0 0h7a4 4 0 0 0 4-4v-3m0 0-2.5 2.5M17 9.5l2.5 2.5',
+    send: 'M3.5 11.2 20.5 3.5l-7.7 17-2.6-6.7-6.7-2.6ZM10.2 13.8l4.3-4.3',
+    flow: 'M13.5 2.5 4.5 13.5h7l-1 8 9-11h-7l1-8Z',
     users: 'M16 19v-1.5a3.5 3.5 0 0 0-3.5-3.5h-5A3.5 3.5 0 0 0 4 17.5V19M10 10.5a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM20 19v-1.5a3.5 3.5 0 0 0-2.5-3.35M15.5 4.6a3 3 0 0 1 0 5.8',
     chevron: 'm8 10 4 4 4-4',
     inbox: 'M3 13h5l1.5 2.5h5L16 13h5M5.5 5h13L21 13v5.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5V13l2.5-8Z',
@@ -32,7 +32,7 @@ export function Icon({ name }: { name: string }) {
 }
 
 const pageFromHash = (): Page => {
-  const h = location.hash.slice(1)
+  const h = location.hash.slice(1).split('/')[0]
   return (['overview', 'inbox', 'campaigns', 'automations', 'audience', 'settings'] as Page[]).includes(h as Page) ? (h as Page) : 'overview'
 }
 
@@ -41,6 +41,7 @@ export default function App() {
   const projects = useApi<Project[]>('projects', rev)
   // Brand email looks (data/email-styles.json) for the editors and previews, set before they render.
   if (projects.data) setStyles(Object.fromEntries(projects.data.filter((p) => p.style).map((p) => [p.id, p.style])))
+  if (projects.data) setFooters(Object.fromEntries(projects.data.map((p) => [p.id, p.footer])))
   const [projectId, setProjectId] = useState(() => localStorage.getItem('project') || '')
   const [page, setPage] = useState<Page>(pageFromHash)
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('sidebar') === 'collapsed')
@@ -134,13 +135,17 @@ function ProjectMenu({ list, project, onPick }: { list: Project[]; project: Proj
   }, [open, list, project.id])
 
   const pick = (id: string) => { onPick(id); setOpen(false); btn.current?.focus() }
+  // The last row of the menu is "Add domain", which opens the form in Settings.
+  const addDomain = () => { setOpen(false); location.hash = '#settings/add-domain' }
+  const rows = list.length + 1
+  const choose = (i: number) => (i === list.length ? addDomain() : pick(list[i].id))
   const onKey = (e: React.KeyboardEvent) => {
     if (!open && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); setOpen(true); return }
     if (!open) return
     if (e.key === 'Escape') { e.preventDefault(); setOpen(false); btn.current?.focus() }
-    else if (e.key === 'ArrowDown') { e.preventDefault(); setActive((i) => (i + 1) % list.length) }
-    else if (e.key === 'ArrowUp') { e.preventDefault(); setActive((i) => (i - 1 + list.length) % list.length) }
-    else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(list[active].id) }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); setActive((i) => (i + 1) % rows) }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); setActive((i) => (i - 1 + rows) % rows) }
+    else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); choose(active) }
   }
 
   return (
@@ -151,7 +156,7 @@ function ProjectMenu({ list, project, onPick }: { list: Project[]; project: Proj
         <Icon name="chevron" />
       </button>
       {open && (
-        <ul className="menu" role="listbox" aria-label="Project" aria-activedescendant={`proj-${list[active]?.id}`}>
+        <ul className="menu" role="listbox" aria-label="Project" aria-activedescendant={active === list.length ? 'proj-add' : `proj-${list[active]?.id}`}>
           {list.map((p, i) => (
             <li key={p.id} id={`proj-${p.id}`} role="option" aria-selected={p.id === project.id}
               className={i === active ? 'active' : ''} onPointerEnter={() => setActive(i)} onClick={() => pick(p.id)}>
@@ -160,6 +165,11 @@ function ProjectMenu({ list, project, onPick }: { list: Project[]; project: Proj
               {p.id === project.id && <svg className="ico check" viewBox="0 0 24 24" aria-hidden><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>}
             </li>
           ))}
+          <li id="proj-add" role="option" aria-selected={false} className={`menu-add ${active === list.length ? 'active' : ''}`}
+            onPointerEnter={() => setActive(list.length)} onClick={addDomain}>
+            <span className="switch-mark"><svg className="ico" viewBox="0 0 24 24" aria-hidden><path d="M12 5v14M5 12h14" /></svg></span>
+            <span className="switch-text"><b>Add domain</b></span>
+          </li>
         </ul>
       )}
     </div>
