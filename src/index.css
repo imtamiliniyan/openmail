@@ -667,7 +667,7 @@ textarea.mono { font-family: ui-monospace, 'SF Mono', Menlo, monospace; font-siz
 .toggle button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* ---------- Dashboard, activity, analytics (Dec 20) ---------- */
-.content.overview-page, .content.activity-page, .content.analytics-page, .content.campaigns-page { max-width: 1320px; }
+.content.overview-page, .content.activity-page, .content.analytics-page, .content.campaigns-page, .content.automations-page { max-width: 1480px; margin-inline: auto; }
 .head-sub { margin-top: 6px; color: var(--sub); font-size: 14px; }
 .head .pill .ico { width: 15px; height: 15px; margin: 0 6px -2px -4px; }
 .grow { flex: 1; }
@@ -931,3 +931,46 @@ code { font: 12px/1 ui-monospace, "SF Mono", Menlo, monospace; padding: 3px 6px;
 a.ghost { display: inline-flex; align-items: center; }
 .sheet .preview .card-head { padding-right: 44px; }
 .card-grid > .item-card { align-self: stretch; } .item-card .item-foot { margin-top: auto; } .item-nums { margin-bottom: 14px; }
+
+/* Overview: needs-you strip, last campaign, running automations, grouped feed */
+.needs { display: flex; flex-wrap: wrap; gap: 8px; margin: -6px 0 16px; min-height: 44px; }
+.needs a { display: inline-flex; align-items: center; gap: 10px; height: 44px; padding: 0 12px 0 6px; border-radius: 12px; background: var(--card); box-shadow: 0 0 0 1px var(--line); font-size: 13.5px; font-weight: 500; transition: box-shadow .15s; }
+.needs a:hover { box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 22%, transparent); }
+.needs a > .ico { width: 15px; height: 15px; color: var(--faint); }
+.needs .act-ico { width: 32px; height: 32px; border-radius: 9px; }
+.needs.quiet { align-items: center; gap: 10px; color: var(--sub); font-size: 13.5px; }
+.needs.quiet .act-ico { width: 26px; height: 26px; border-radius: 50%; }
+.needs.quiet .act-ico .ico { width: 14px; height: 14px; }
+.ov-col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.ov-col > .card { margin: 0; }
+.ov-grid { align-items: start; }
+.last-camp { display: block; transition: box-shadow .15s; }
+.last-camp:hover { box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 18%, transparent), 0 8px 20px -10px rgba(0,0,0,.16); }
+.last-camp .card-head > .ico { width: 18px; height: 18px; color: var(--faint); }
+.last-nums { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); padding-top: 14px; border-top: 1px solid var(--line); }
+.last-nums > div { display: flex; flex-direction: column; gap: 2px; padding: 0 14px; border-left: 1px solid var(--line); }
+.last-nums > div:first-child { padding-left: 0; border-left: 0; }
+.last-nums span { color: var(--sub); font-size: 12.5px; }
+.last-nums b { font-size: 22px; font-weight: 600; letter-spacing: -0.02em; }
+.last-nums small { color: var(--faint); font-size: 12px; }
+.run-list { list-style: none; margin: 0 -10px; }
+.run-list a { display: flex; align-items: center; gap: 12px; padding: 10px; border-radius: 12px; }
+.run-list a:hover { background: var(--grey); }
+.run-list .act-text b { font-weight: 500; }
+.run-nums { display: flex; flex: none; gap: 18px; }
+.run-nums span { display: flex; flex-direction: column; align-items: flex-end; color: var(--faint); font-size: 11.5px; }
+.run-nums b { color: var(--ink); font-size: 15px; font-weight: 600; }
+.grouped details > summary { display: flex; align-items: center; gap: 12px; padding: 8px 10px; border-radius: 12px; cursor: pointer; list-style: none; }
+.grouped details > summary::-webkit-details-marker { display: none; }
+.grouped details > summary:hover, .grouped details[open] > summary { background: var(--grey); }
+.grouped time { flex: none; color: var(--faint); font-size: 12px; }
+.who { list-style: none; margin: 2px 0 8px 56px; padding: 4px 0; color: var(--sub); font-size: 12.5px; }
+.who li { padding: 3px 0; overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  .last-nums { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 12px; }
+  .last-nums > div:nth-child(3) { padding-left: 0; border-left: 0; }
+  .run-nums { gap: 10px; }
+  .run-nums span:last-child { display: none; }
+  .needs a { height: auto; min-height: 44px; padding: 6px 12px 6px 6px; }
+}
+.needs.quiet { flex-wrap: nowrap; } .needs.quiet .act-ico { flex: none; }

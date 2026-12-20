@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { useApi, post, fmtNum, ago, type Project } from './api'
+import { useApi, post, fmtNum, ago, useSub, type Project } from './api'
 import { FilterMenu, ViewToggle, useView, SearchBox } from './insights'
 import { Head, Loading, Failed, toHtml, fromHtml, Preview, BodyField } from './pages'
 import { Icon } from './App'
@@ -27,7 +27,9 @@ const one = <T,>(r: { data?: T } | T) => ((r as { data?: T }).data ?? r) as T
 export function Automations({ project }: { project: string }) {
   const [rev, setRev] = useState(0)
   const { data, error } = useApi<{ data: Flow[] }>(`${project}/workflows?pageSize=100`, rev)
-  const [open, setOpen] = useState<string | 'new' | null>(null)
+  // The open automation lives in the address (#automations/<id>), so other pages can link straight to one.
+  const open = useSub() || null
+  const setOpen = (v: string | null) => { location.hash = v ? `#automations/${v}` : '#automations' }
   const [q, setQ] = useState('')
   const [status, setStatus] = useState<string[]>([])
   const [view, setView] = useView('automations')

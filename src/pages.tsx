@@ -7,7 +7,6 @@ import { ActIcon, actTitle, kind, FilterMenu, ViewToggle, useView, SearchBox, ty
 
 type Rates = { sent: number; delivered: number; opened: number; clicked: number; bounced: number; complained: number; unsubscribed: number; deliveryRate: number; openRate: number; clickRate: number; bounceRate: number; complaintRate: number; unsubscribeRate: number; clickToOpenRate: number }
 type Overview = { current: Rates; previous: Rates; streams: (Rates & { stream: string })[] }
-type Bucket = { bucket: string; sent: number; delivered: number; opened: number; clicked: number }
 type Campaign = { id: string; name: string; subject: string; status: string; from: string; fromName: string; segment?: { name: string } | null; totalRecipients: number; sentCount: number; deliveredCount: number; openedCount: number; clickedCount: number; bouncedCount: number; complainedCount: number; unsubscribedCount: number; sentAt: string | null; scheduledFor: string | null; createdAt: string; body: string }
 type Contact = { id: string; email: string; subscribed: boolean; data: Record<string, string> | null; createdAt: string }
 type Filter = { field: string; operator: string; value?: string | number; unit?: string }
@@ -40,8 +39,7 @@ export function Overview({ project }: { project: Project }) {
   const ov = useApi<Overview>(`${id}/analytics/overview`)
   const au = useApi<{ totalContacts: number; subscribedContacts: number; current: { newContacts: number }[] }>(`${id}/analytics/audience?tz=${encodeURIComponent(TZ)}`)
   const live = useApi<{ count: number }>(`${id}/activity/recent-count?minutes=5`)
-  const act = useApi<{ data: Act[] }>(`${id}/activity?limit=8`)
-  const ts = useApi<{ current: Bucket[] }>(`${id}/analytics/timeseries?tz=${encodeURIComponent(TZ)}`)
+  const act = useApi<{ data: Act[] }>(`${id}/activity?limit=60`)
   const setup = useSetup(project, au.data?.totalContacts)
 
   if (ov.error) return <Failed error={ov.error} />
@@ -83,32 +81,20 @@ export function Overview({ project }: { project: Project }) {
         </div>
       </div>
 
+      <NeedsYou project={project} rates={c} setup={setup} />
+
       <div className="grid-2 even ov-grid">
-        {setup.show ? <SetupCard setup={setup} /> : (
-          <section className="card">
-            <div className="card-head"><div><h2>Sending</h2><p className="faint small">The last 30 days</p></div><Legend /></div>
-            {ts.data ? <Chart rows={ts.data.current} /> : <Loading />}
-            <a className="card-link" href="#analytics">Open analytics<Icon name="right" /></a>
-          </section>
-        )}
+        <div className="ov-col">
+          {setup.show && <SetupCard setup={setup} />}
+          <LastCampaign camps={setup.camps} />
+          <Running project={id} flows={setup.flows} />
+        </div>
         <section className="card">
           <div className="card-head">
             <div><h2>Recent activity</h2><p className="faint small">What's happening across {project.name}</p></div>
             <a className="ghost sm" href="#activity">View all</a>
           </div>
-          {act.error ? <Failed error={act.error} /> : !act.data ? <Loading /> : !act.data.data.length ? <div className="empty">Nothing yet. Sends, opens and clicks show up here.</div> : (
-            <ul className="mini-feed">
-              {act.data.data.map((a) => (
-                <li key={a.id}>
-                  <a href="#activity">
-                    <ActIcon type={a.type} />
-                    <span className="act-text"><span className="act-title"><b>{actTitle(a)}</b><span className="act-badge">{kind(a.type)[0]}</span></span><span className="act-sub"><span>{a.contactEmail}</span></span></span>
-                    <time>{ago(a.timestamp)}</time>
-                  </a>
-                </li>
-              ))}
-            </ul>
-          )}
+          {act.error ? <Failed error={act.error} /> : !act.data ? <Loading /> : !act.data.data.length ? <div className="empty">Nothing yet. Sends, opens and clicks show up here.</div> : <Grouped items={act.data.data} />}
         </section>
       </div>
       {!setup.show && <SetupDock setup={setup} />}
@@ -122,13 +108,119 @@ function Change({ now, prev, hasPrev = prev > 0, points }: { now: number; prev: 
   return <span className="stat-note"><span className={`chip-new ${d < 0 ? 'down' : ''}`}>{d >= 0 ? '+' : '−'}{points ? `${Math.abs(d).toFixed(1)} pts` : `${Math.round(Math.abs(d))}%`}</span> vs the 30 days before</span>
 }
 
+/* ---------- Overview cards ---------- */
+
+type Flow = { id: string; name: string; enabled: boolean; triggerConfig?: { eventName?: string } }
+const plural = (n: number, one: string, many = `${one}s`) => `${fmtNum(n)} ${n === 1 ? one : many}`
+
+// Only what someone has to act on. Nothing to show means a single calm line.
+function NeedsYou({ project, rates, setup }: { project: Project; rates?: Rates; setup: Setup }) {
+  const box = useApi<{ folders: Record<string, { unread: number }> }[]>(project.mailboxes?.length ? `inbox/${project.id}/folders` : null)
+  const unread = (box.data || []).reduce((n, b) => n + (b.folders.inbox?.unread || 0), 0)
+  const items: { ico: string; tone: string; text: string; href: string }[] = []
+  if (setup.steps[0].done === false) items.push({ ico: 'shield', tone: 'amber', text: `${project.domain} isn't verified yet, so emails can't go out.`, href: '#settings' })
+  if (unread) items.push({ ico: 'inbox', tone: 'blue', text: `${plural(unread, 'unread reply', 'unread replies')} in the inbox`, href: '#inbox' })
+  if (rates?.complained) items.push({ ico: 'alert', tone: 'red', text: `${plural(rates.complained, 'spam report')} in the last 30 days`, href: '#analytics' })
+  if (rates?.bounced) items.push({ ico: 'bounce', tone: 'amber', text: `${plural(rates.bounced, 'bounce')} in the last 30 days`, href: '#analytics' })
+  for (const c of (setup.camps || []).filter((c) => c.status === 'SCHEDULED' && c.scheduledFor)) items.push({ ico: 'calendar', tone: 'violet', text: `${c.name} goes out ${fmtDate(c.scheduledFor!)}`, href: `#campaigns/${c.id}` })
+  if (!rates || (project.mailboxes?.length && !box.data && !box.error)) return <div className="needs quiet"> </div>
+  if (!items.length) return <div className="needs quiet"><span className="act-ico green"><Icon name="check" /></span>Nothing needs you right now. No unread replies, bounces or spam reports.</div>
+  return (
+    <div className="needs" role="list" aria-label="Needs you">
+      {items.map((x) => <a key={x.text} role="listitem" href={x.href}><span className={`act-ico ${x.tone}`}><Icon name={x.ico} /></span>{x.text}<Icon name="right" /></a>)}
+    </div>
+  )
+}
+
+function LastCampaign({ camps }: { camps?: Campaign[] }) {
+  if (!camps) return <section className="card"><Loading /></section>
+  const c = camps.filter((x) => x.status === 'SENT' && x.sentAt).sort((a, b) => b.sentAt!.localeCompare(a.sentAt!))[0]
+  if (!c) return (
+    <section className="card">
+      <div className="card-head"><div><h2>Last campaign</h2><p className="faint small">Nothing sent yet.</p></div><a className="ghost sm" href="#campaigns">New campaign</a></div>
+    </section>
+  )
+  const d = c.deliveredCount || c.sentCount
+  const row = (label: string, n: number) => <div><span>{label}</span><b>{fmtPct(pct(n, d))}</b><small>{fmtNum(n)}</small></div>
+  return (
+    <a className="card last-camp" href={`#campaigns/${c.id}`}>
+      <div className="card-head">
+        <div><h2>{c.name}</h2><p className="faint small">Last campaign, sent {ago(c.sentAt!)} to {plural(c.sentCount, 'person', 'people')}{c.segment ? ` in ${c.segment.name}` : ''}</p></div>
+        <Icon name="right" />
+      </div>
+      <div className="last-nums">{row('Opened', c.openedCount)}{row('Clicked', c.clickedCount)}{row('Bounced', c.bouncedCount)}{row('Unsubscribed', c.unsubscribedCount)}</div>
+    </a>
+  )
+}
+
+// Live automations with how many people are in them now and how their emails do.
+function Running({ project, flows }: { project: string; flows?: Flow[] }) {
+  const on = flows?.filter((f) => f.enabled)
+  return (
+    <section className="card">
+      <div className="card-head"><div><h2>Automations running</h2><p className="faint small">{!on ? ' ' : on.length ? `${on.length} of ${flows!.length} switched on` : 'None switched on. They only send once you turn them on.'}</p></div><a className="ghost sm" href="#automations">All automations</a></div>
+      {!on ? <Loading /> : on.length > 0 && <ul className="run-list">{on.map((f) => <RunRow key={f.id} project={project} flow={f} />)}</ul>}
+    </section>
+  )
+}
+
+function RunRow({ project, flow }: { project: string; flow: Flow }) {
+  const runs = useApi<{ executions: { status: string }[]; total: number }>(`${project}/workflows/${flow.id}/executions?pageSize=100`).data
+  const stats = useApi<{ emails: { sent: number; opened: number }[] }>(`${project}/workflows/${flow.id}/stats`).data
+  const done = runs?.executions.filter((r) => r.status === 'COMPLETED').length || 0
+  const now = runs?.executions.filter((r) => !['COMPLETED', 'FAILED', 'CANCELLED', 'EXITED'].includes(r.status)).length || 0
+  const sent = stats?.emails.reduce((n, e) => n + e.sent, 0) || 0
+  const opened = stats?.emails.reduce((n, e) => n + e.opened, 0) || 0
+  return (
+    <li>
+      <a href={`#automations/${flow.id}`}>
+        <span className="act-ico green"><Icon name="flow" /></span>
+        <span className="act-text"><b>{flow.name}</b><span className="act-sub"><span>Starts when <code>{flow.triggerConfig?.eventName || 'an event'}</code></span></span></span>
+        <span className="run-nums">
+          <span><b>{runs ? fmtNum(now) : '…'}</b>in it now</span>
+          <span><b>{runs ? fmtNum(done) : '…'}</b>finished</span>
+          <span><b>{sent ? fmtPct(pct(opened, sent)) : '–'}</b>opened</span>
+        </span>
+      </a>
+    </li>
+  )
+}
+
+// Same email and same action collapse into one row: "Opened by 3 people". Who it was stays one click away.
+function Grouped({ items }: { items: Act[] }) {
+  const groups: { key: string; first: Act; people: string[]; at: string }[] = []
+  const byKey = new Map<string, (typeof groups)[number]>()
+  for (const a of items) {
+    const key = `${a.type}|${actTitle(a)}`
+    const g = byKey.get(key)
+    if (g) { if (a.contactEmail && !g.people.includes(a.contactEmail)) g.people.push(a.contactEmail) }
+    else { const n = { key, first: a, people: a.contactEmail ? [a.contactEmail] : [], at: a.timestamp }; byKey.set(key, n); groups.push(n) }
+  }
+  return (
+    <ul className="mini-feed grouped">
+      {groups.slice(0, 8).map((g) => (
+        <li key={g.key}>
+          <details>
+            <summary>
+              <ActIcon type={g.first.type} />
+              <span className="act-text"><span className="act-title"><b>{actTitle(g.first)}</b></span><span className="act-sub"><span>{kind(g.first.type)[0]}{g.people.length ? ` ${/^email\.(sent|delivered|bounced)|scheduled/.test(g.first.type) ? 'to' : 'by'} ${plural(g.people.length, 'person', 'people')}` : ''}</span></span></span>
+              <time>{ago(g.at)}</time>
+            </summary>
+            {g.people.length > 0 && <ul className="who">{g.people.map((e) => <li key={e}>{e}</li>)}</ul>}
+          </details>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
 /* ---------- Setup checklist ---------- */
 
 type Setup = ReturnType<typeof useSetup>
 function useSetup(project: Project, contacts?: number) {
   const dns = useApi<{ verified: boolean }>(`settings/dns/${project.id}`)
   const camps = useApi<{ data: Campaign[] }>(`${project.id}/campaigns?limit=50`)
-  const flows = useApi<{ data: { enabled: boolean }[] }>(`${project.id}/workflows?pageSize=100`)
+  const flows = useApi<{ data: Flow[] }>(`${project.id}/workflows?pageSize=100`)
   const key = `setup-min-${project.id}`
   const [min, setMin] = useState(() => localStorage.getItem(key) === '1')
   const steps = [
@@ -141,7 +233,7 @@ function useSetup(project: Project, contacts?: number) {
   const known = steps.every((x) => x.done !== undefined)
   const left = steps.filter((x) => !x.done).length
   // The card sits on the overview until everything is done or it's tucked away, then it waits in the corner.
-  return { steps, left, show: known && left > 0 && !min, minimize: (v: boolean) => { localStorage.setItem(key, v ? '1' : '0'); setMin(v) } }
+  return { steps, left, camps: camps.data?.data, flows: flows.data?.data, show: known && left > 0 && !min, minimize: (v: boolean) => { localStorage.setItem(key, v ? '1' : '0'); setMin(v) } }
 }
 
 function Steps({ setup }: { setup: Setup }) {
@@ -178,7 +270,7 @@ function SetupCard({ setup }: { setup: Setup }) {
 function SetupDock({ setup }: { setup: Setup }) {
   const [open, setOpen] = useState(false)
   const all = setup.steps.length
-  if (setup.steps.some((x) => x.done === undefined)) return null
+  if (!setup.left || setup.steps.some((x) => x.done === undefined)) return null
   return (
     <div className="dock">
       {open && (
@@ -194,41 +286,6 @@ function SetupDock({ setup }: { setup: Setup }) {
         {setup.left ? <Ring done={all - setup.left} all={all} /> : <span className="dock-check"><Icon name="check" /></span>}
         {setup.left ? `Setup ${all - setup.left} of ${all}` : 'Setup done'}
       </button>
-    </div>
-  )
-}
-
-const Legend = () => (
-  <span className="legend"><i className="k-sent" />Delivered<i className="k-open" />Opened</span>
-)
-
-// Bars for delivered per day, a darker inner bar for opens. Hand-drawn SVG, no chart library.
-function Chart({ rows }: { rows: Bucket[] }) {
-  const max = Math.max(1, ...rows.map((r) => r.delivered || r.sent))
-  const W = 720, H = 200, gap = 4, bw = (W - gap * (rows.length - 1)) / rows.length
-  const [hover, setHover] = useState<number | null>(null)
-  const h = hover !== null ? rows[hover] : null
-  return (
-    <div className="chart">
-      <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label="Emails delivered and opened per day" onMouseLeave={() => setHover(null)}>
-        {[0.5, 1].map((f) => <line key={f} x1="0" x2={W} y1={H - H * f} y2={H - H * f} className="grid" vectorEffect="non-scaling-stroke" />)}
-        {rows.map((r, i) => {
-          const x = i * (bw + gap)
-          const dh = ((r.delivered || r.sent) / max) * H
-          const oh = (r.opened / max) * H
-          return (
-            <g key={r.bucket} onMouseEnter={() => setHover(i)}>
-              <rect x={x} y={0} width={bw} height={H} fill="transparent" />
-              <rect x={x} y={H - Math.max(dh, 2)} width={bw} height={Math.max(dh, 2)} rx="3" className={`b-sent ${hover === i ? 'hl' : ''}`} />
-              {oh > 0 && <rect x={x} y={H - oh} width={bw} height={oh} rx="3" className="b-open" />}
-            </g>
-          )
-        })}
-      </svg>
-      <div className="axis-row"><span>{fmtDate(rows[0]?.bucket)}</span><span>{fmtDate(rows.at(-1)?.bucket)}</span></div>
-      <div className="chart-note">
-        {h ? <><b>{fmtDate(h.bucket)}</b> {fmtNum(h.delivered)} delivered, {fmtNum(h.opened)} opened, {fmtNum(h.clicked)} clicked</> : 'Point at a day to see its numbers'}
-      </div>
     </div>
   )
 }
