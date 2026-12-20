@@ -39,6 +39,7 @@ Then open http://localhost:5180. `npm start` serves the API on 8787, and the dev
 | `lib/avatars.mjs` | Sender profile pictures: Gravatar, then the company's own icon, fetched by the server and cached |
 | `lib/secrets.mjs` | Where secrets live: Keychain on a Mac, `data/secrets.json` elsewhere |
 | `src/` | The React app (Vite, TypeScript) |
+| `src/insights.tsx` | The Activity and Analytics pages, plus the shared filter menu, search box and grid/list toggle |
 | `src/automations.tsx` | The automation canvas: steps, Yes/No branches, per-step numbers, the step editor |
 | `src/segments.tsx` | Segment editor: rules as rows, converted to and from Plunk's condition tree |
 | `src/brandmail.mjs` | Plain text to branded email HTML |

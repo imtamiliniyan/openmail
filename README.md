@@ -15,9 +15,12 @@ OpenMail is the dashboard on top of two open-source mail servers: **Plunk** send
 ## Features
 
 - **Several brands, one dashboard.** Each brand has its own domain, contacts, campaigns, automations, mailboxes, logo and email footer. Switch brands from the sidebar.
-- **Campaigns.** Write in plain text (links, buttons and paragraphs become a branded email) or paste your own HTML. Preview on a phone or desktop, send yourself a test, then send now or schedule it. The report shows delivered, opened and clicked.
-- **Automations on a canvas.** A flow starts when someone subscribes, buys, or does anything your app reports. Add emails, waits and Yes/No conditions with the + between steps. Every card shows its own numbers: people entered, sent, opened and clicked, and how many went each way at a condition. **People** lists who is in the flow. Everything saves switched off until you turn it on.
-- **Inbox.** Every mailbox of every brand, with folders, unread, flags, junk (after a confirm), attachments, sender pictures, remote images off until you ask, and threaded replies.
+- **Overview.** What needs you first (unread replies, bounces, spam reports, an unverified domain, a send about to go out), the last campaign's numbers, the automations that are running, and recent activity grouped so one email opened by 30 people is one line.
+- **Campaigns.** Write in plain text (links, buttons and paragraphs become a branded email) or paste your own HTML. Preview on a phone or desktop, send yourself a test, then send now or schedule it. Each sent campaign has its own results page: delivered, opened, clicked, bounced, spam reports and unsubscribed. Filter by status and switch between cards and a list.
+- **Automations on a canvas.** A flow starts when someone subscribes, buys, or does anything your app reports. Add emails, waits and Yes/No conditions with the + between steps. Every card shows its own numbers: people entered, sent, opened and clicked, and how many went each way at a condition. **People** lists who is in the flow. Everything saves switched off until you turn it on. Filter by Active or Disabled and switch between cards and a list.
+- **Inbox.** Every mailbox of every brand, with folders, unread, flags, junk (after a confirm), attachments, sender pictures, remote images off until you ask (or on by default, in Settings), and threaded replies.
+- **Activity.** Every send, open, click, bounce, subscribe and automation run, newest first. Filter by type, email status or contact, and open an entry for its details and a preview of the email.
+- **Analytics.** Today, 7, 30 or 90 days, or any range up to 90 days, compared with the period before. Overview (sent, delivery, open, click, bounce, spam and unsubscribe rates on a chart), Deliverability (by inbox provider), Engagement (best campaigns and automations, most clicked links, and the hours people open) and Audience (new contacts and top events).
 - **Audience.** Search contacts, import a CSV, add or remove people, and build segments as readable rules (for example: bought, and newsletter is not yes).
 - **Domains without the DNS homework.** Add a brand and its domain, and OpenMail lists every record it needs with a live check. With a Cloudflare token it adds the missing records itself, and never touches an MX or SPF record you already have.
 - **AI agents.** An MCP server lets Claude, Cursor or any MCP client draft campaigns and automations and read the mailboxes you allow. Sending, scheduling and turning automations on stay with you.
@@ -168,7 +171,7 @@ For an OpenMail hosted behind a sign-in, also set `OPENMAIL_URL`, `OPENMAIL_USER
 - **Send from the brand's own domain**, with DKIM, SPF and DMARC in place. OpenMail's DNS checks show all three.
 - **Only email people who asked.** Never import a bought or scraped list, and keep the `subscribed` column honest when you import.
 - **Warm up a new domain.** Start with your most engaged contacts (a segment) and grow each send over a few weeks.
-- **Watch complaints and bounces** on Overview. Keep complaints under 0.1% and bounces under 2%, or SES may pause your account.
+- **Watch complaints and bounces** in Analytics, under Deliverability (Overview flags them too). Keep complaints under 0.1% and bounces under 2%, or SES may pause your account.
 - **Make leaving easy.** Every campaign and automation email gets an unsubscribe link from the mail server, under your footer.
 
 ## Repository
