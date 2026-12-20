@@ -179,7 +179,8 @@ function Reader({ project, item, folder, act, onReplied }: {
   act: (k: 'seen' | 'unseen' | 'flag' | 'unflag' | Folder) => void; onReplied: () => void
 }) {
   const { data, error } = useApi<Full>(`inbox/${project}/${item.mailbox}/${item.id}`)
-  const [images, setImages] = useState(false)
+  // Settings, Images in emails: load them straight away, except in Junk.
+  const [images, setImages] = useState(() => folder !== 'junk' && localStorage.getItem('remoteImages') === 'on')
   const [draft, setDraft] = useState('')
   const [state, setState] = useState<{ sending?: boolean; sent?: string; error?: string }>({})
   const [files, setFiles] = useState<File[]>([])

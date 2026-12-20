@@ -44,6 +44,7 @@ export function Settings({ projects, theme, onChange }: { projects: Project[]; t
     return () => removeEventListener('hashchange', on)
   }, [])
   const [openDns, setOpenDns] = useState('')
+  const [images, setImages] = useState(() => localStorage.getItem('remoteImages') === 'on')
   return (
     <>
       <div className="head"><h1>Settings <span className="soft">for this Mac</span></h1></div>
@@ -68,6 +69,14 @@ export function Settings({ projects, theme, onChange }: { projects: Project[]; t
         </div>
       </section>
 
+      <section className="card settings-sec">
+        <div>
+          <h2>Images in emails</h2>
+          <p className="faint small">Images from other websites can tell the sender you opened their email. Off: you click Show images on each email. Emails in Junk never load them on their own.</p>
+        </div>
+        <Toggle label="Load images automatically" on={images} onChange={(v) => { setImages(v); localStorage.setItem('remoteImages', v ? 'on' : 'off') }} />
+      </section>
+
       <section className="card" ref={domainsRef}>
         <div className="card-head">
           <div>
@@ -85,6 +94,15 @@ export function Settings({ projects, theme, onChange }: { projects: Project[]; t
       <CloudflareCard />
       <AgentsCard projects={projects} onChange={onChange} />
     </>
+  )
+}
+
+function Toggle({ label, on, onChange }: { label: string; on: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <label className="toggle">
+      <span>{label}</span>
+      <button type="button" role="switch" aria-checked={on} aria-label={label} onClick={() => onChange(!on)}><i /></button>
+    </label>
   )
 }
 
