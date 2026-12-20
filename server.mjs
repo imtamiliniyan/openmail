@@ -215,19 +215,21 @@ createServer(async (req, res) => {
           const name = url.searchParams.get('name') || 'attachment'
           const r = await inbox.download(address, blobId, name, url.searchParams.get('type'))
           if (!r.ok) return send(res, r.status, { error: 'Download failed' })
-          // Always a download, never shown inline, so a file can't run as a page here.
-          res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(name)}`, 'x-content-type-options': 'nosniff' })
+          // A download, so a file can't run as a page here. Only plain raster images show inline (pictures inside an email).
+          const pic = url.searchParams.get('inline') === '1' && /^image\/(png|jpe?g|gif|webp)$/.test(url.searchParams.get('type') || '')
+          res.writeHead(200, { 'content-type': pic ? url.searchParams.get('type') : 'application/octet-stream', 'content-disposition': `${pic ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(name)}`, 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'", 'cache-control': 'private, max-age=86400' })
           return res.end(Buffer.from(await r.arrayBuffer()))
         }
         if (!action) return send(res, 200, await inbox.read(address, id))
       }
       if (req.method === 'POST' && action) {
-        const body = JSON.parse((await readBody(req)) || '{}')
+        const body = JSON.parse((await readBody(req, action === 'reply' ? 30e6 : 1e6)) || '{}')
         if (action === 'flags') { await inbox.setFlags(address, id, body); return send(res, 200, { ok: true }) }
         if (action === 'move') { await inbox.move(address, id, body.folder); return send(res, 200, { ok: true }) }
         if (action === 'reply') {
-          if (!body.text?.trim()) return send(res, 400, { error: 'Write a reply first' })
-          return send(res, 200, await inbox.reply(address, id, body.text, SIGNER ? `${SIGNER} from ${project.name}` : project.name))
+          const files = Array.isArray(body.files) ? body.files : []
+          if (!body.text?.trim() && !files.length) return send(res, 400, { error: 'Write a reply first' })
+          return send(res, 200, await inbox.reply(address, id, body.text || '', SIGNER ? `${SIGNER} from ${project.name}` : project.name, files))
         }
       }
       return send(res, 405, { error: 'not allowed' })

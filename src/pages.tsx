@@ -18,10 +18,13 @@ type Segment = { id: string; name: string; memberCount: number; type: string; co
 export const Loading = () => <div className="empty">Loading…</div>
 export const Failed = ({ error }: { error: string }) => <div className="empty">Couldn't load this. {error}</div>
 
-export function Head({ title, soft, children }: { title: string; soft?: string; children?: React.ReactNode }) {
+export function Head({ title, soft, back, children }: { title: string; soft?: string; back?: { label: string; onClick: () => void }; children?: React.ReactNode }) {
   return (
     <div className="head">
-      <h1>{title}{soft && <> <span className="soft">{soft}</span></>}</h1>
+      <div className="head-title">
+        {back && <button className="crumb" onClick={back.onClick}><svg className="ico" viewBox="0 0 24 24" aria-hidden><path d="M14.5 6 8.5 12l6 6" /></svg>{back.label}</button>}
+        <h1>{title}{soft && <> <span className="soft">{soft}</span></>}</h1>
+      </div>
       {children}
     </div>
   )

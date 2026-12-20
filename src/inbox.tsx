@@ -4,7 +4,7 @@ import { useApi, fmtTime, type Project, post } from './api'
 type Addr = { name?: string | null; email: string }
 type Item = { id: string; mailbox: string; subject: string; from: Addr; to: Addr[]; receivedAt: string; unread: boolean; flagged: boolean; answered: boolean; preview: string; hasAttachment: boolean }
 type Attachment = { blobId: string; name: string; type: string; size: number }
-type Full = Item & { cc: Addr[]; text: string; html: string | null; attachments: Attachment[] }
+type Full = Item & { cc: Addr[]; text: string; html: string | null; attachments: Attachment[]; inline?: Record<string, { blobId: string; type: string; name: string }> }
 type Counts = { address: string; folders: Record<string, { total: number; unread: number }> }[]
 type Folder = 'inbox' | 'drafts' | 'sent' | 'junk' | 'trash'
 
@@ -12,15 +12,16 @@ const FOLDERS: { id: Folder; label: string; icon: string; show: 'unread' | 'tota
   { id: 'inbox', label: 'Inbox', icon: 'M3 13h5l1.5 2.5h5L16 13h5M5.5 5h13L21 13v5.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5V13l2.5-8Z', show: 'unread' },
   { id: 'drafts', label: 'Drafts', icon: 'M4 20h4L19 9l-4-4L4 16v4ZM13.5 6.5l4 4', show: 'total' },
   { id: 'sent', label: 'Sent', icon: 'M21 3 3 10.5l7 2.5 2.5 7L21 3ZM10 13l4.5-4.5', show: 'total' },
-  { id: 'junk', label: 'Junk', icon: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM12 8v5M12 16h.01', show: 'unread' },
-  { id: 'trash', label: 'Trash', icon: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13', show: 'total' },
+  { id: 'junk', label: 'Junk', icon: 'M8.2 3h7.6L21 8.2v7.6L15.8 21H8.2L3 15.8V8.2L8.2 3ZM12 8v4.5M12 16h.01', show: 'unread' },
+  { id: 'trash', label: 'Trash', icon: 'M4 6.5h16M9.5 6.5V4.8c0-.4.4-.8.8-.8h3.4c.4 0 .8.4.8.8v1.7M6 6.5l.9 12.6c.1.8.7 1.4 1.5 1.4h7.2c.8 0 1.4-.6 1.5-1.4L18 6.5M10 10.5v6M14 10.5v6', show: 'total' },
 ]
 
 const I = ({ d, title }: { d: string; title?: string }) => <svg className="ico" viewBox="0 0 24 24" aria-hidden={!title} aria-label={title}><path d={d} /></svg>
 const ICON = {
-  reply: 'M10 8 5 12.5l5 4.5M5 12.5h9a5 5 0 0 1 5 5V19',
-  unread: 'M3 7l9 6 9-6M4 5h16v14H4zM18.5 3.5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5Z',
-  flag: 'M5 21V4h11l-2 4 2 4H5',
+  reply: 'M9.5 7 4.5 12l5 5M4.5 12h10a5 5 0 0 1 5 5v1.5',
+  unread: 'M13.5 5.5h-8A1.5 1.5 0 0 0 4 7v10.5A1.5 1.5 0 0 0 5.5 19h13a1.5 1.5 0 0 0 1.5-1.5V11M4.5 7.5l7.5 5.5 3.5-2.6M18.5 3.5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5Z',
+  flag: 'M5.5 20.5V4.5M5.5 15c1.6-1 3.4-1.3 5.5-.5s4.3.6 7.5-.8V4.3c-3.2 1.4-5.4 1.6-7.5.8s-3.9-.5-5.5.4',
+  x: 'M7 7l10 10M17 7 7 17',
   junk: FOLDERS[3].icon,
   trash: FOLDERS[4].icon,
   restore: 'M4 12a8 8 0 1 0 2.5-5.8L4 8.5M4 4v4.5h4.5',
@@ -181,16 +182,25 @@ function Reader({ project, item, folder, act, onReplied }: {
   const [images, setImages] = useState(false)
   const [draft, setDraft] = useState('')
   const [state, setState] = useState<{ sending?: boolean; sent?: string; error?: string }>({})
+  const [files, setFiles] = useState<File[]>([])
+  const [drag, setDrag] = useState(false)
   const box = useRef<HTMLTextAreaElement>(null)
+  const picker = useRef<HTMLInputElement>(null)
+  const total = files.reduce((n, f) => n + f.size, 0)
+  const addFiles = (list: FileList | null) => {
+    const next = [...files, ...Array.from(list || [])].slice(0, 10)
+    if (next.reduce((n, f) => n + f.size, 0) > MAX_ATTACH) return setState({ error: 'Attachments can add up to 20 MB.' })
+    setFiles(next); setState({})
+  }
   const blocked = data?.html ? remoteImages(data.html) : 0
   const canReply = folder === 'inbox' || folder === 'junk'
 
   const send = async () => {
     setState({ sending: true })
     try {
-      const r = await post<{ to: string[] }>(`inbox/${project}/${item.mailbox}/${item.id}/reply`, { text: draft })
+      const r = await post<{ to: string[] }>(`inbox/${project}/${item.mailbox}/${item.id}/reply`, { text: draft, files: await Promise.all(files.map(encode)) })
       setState({ sent: `Sent to ${r.to.join(', ')}` })
-      setDraft('')
+      setDraft(''); setFiles([])
       onReplied()
     } catch (e) {
       setState({ error: String(e) })
@@ -252,13 +262,14 @@ function Reader({ project, item, folder, act, onReplied }: {
         </header>
         <div className="read-body">
           {error ? <div className="empty">{error}</div> : !data ? <div className="empty">Loading…</div>
-            : data.html ? <Html html={data.html} images={images} />
+            : data.html ? <Html html={withInline(data.html, data.inline, `/api/inbox/${project}/${item.mailbox}/blob`)} images={images} />
             : <pre className="plain">{data.text}</pre>}
         </div>
       </div>
 
       {canReply && (
-        <form className="reply" onSubmit={(e) => { e.preventDefault(); if (draft.trim() && !state.sending) send() }}>
+        <form className={`reply ${drag ? 'drop' : ''}`} onSubmit={(e) => { e.preventDefault(); if ((draft.trim() || files.length) && !state.sending) send() }}
+          onDragOver={(e) => { e.preventDefault(); setDrag(true) }} onDragLeave={() => setDrag(false)} onDrop={(e) => { e.preventDefault(); setDrag(false); addFiles(e.dataTransfer.files) }}>
           {!draft && !state.sent && (
             <div className="quick">
               {QUICK.map((q) => <button type="button" key={q} className="chip-btn" onClick={() => { setDraft(q); box.current?.focus() }}>{q}</button>)}
@@ -270,9 +281,21 @@ function Reader({ project, item, folder, act, onReplied }: {
             onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) e.currentTarget.form?.requestSubmit() }}
             aria-label="Reply"
           />
+          {!!files.length && (
+            <div className="att-list">
+              {files.map((f, n) => (
+                <span key={n} className="att">
+                  <I d={ICON.clip} /><span><b>{f.name}</b><small>{size(f.size)}</small></span>
+                  <button type="button" className="icon-btn sm" onClick={() => setFiles(files.filter((_, k) => k !== n))} aria-label={`Remove ${f.name}`} title="Remove"><I d={ICON.x} /></button>
+                </span>
+              ))}
+            </div>
+          )}
           <div className="reply-bar">
-            <span className={`small ${state.error ? 'bad' : 'faint'}`}>{state.error || state.sent || `From ${item.mailbox}. ⌘ Enter sends.`}</span>
-            <button className="pill" disabled={!draft.trim() || state.sending}>{state.sending ? 'Sending…' : 'Send'}</button>
+            <button type="button" className="icon-btn" onClick={() => picker.current?.click()} title="Attach files" aria-label="Attach files"><I d={ICON.clip} /></button>
+            <input ref={picker} type="file" multiple hidden onChange={(e) => { addFiles(e.target.files); e.target.value = '' }} />
+            <span className={`small grow ${state.error ? 'bad' : 'faint'}`}>{state.error || state.sent || (files.length ? `${files.length} ${files.length === 1 ? 'file' : 'files'}, ${size(total)}. ⌘ Enter sends.` : `From ${item.mailbox}. ⌘ Enter sends.`)}</span>
+            <button className="pill" disabled={(!draft.trim() && !files.length) || state.sending}>{state.sending ? 'Sending…' : 'Send'}</button>
           </div>
         </form>
       )}
@@ -283,10 +306,25 @@ function Reader({ project, item, folder, act, onReplied }: {
 // Email HTML in a locked-down frame: no scripts, and no remote images (tracking pixels) until asked.
 // The frame grows to its content so the whole reader scrolls as one page. allow-same-origin is only
 // there to measure that height: without allow-scripts and with the CSP above, nothing in it can run.
+// Pictures inside the email point at its own parts (cid:). They come from our server, so they show without "Show images".
+const withInline = (html: string, inline: Full['inline'], base: string) =>
+  html.replace(/(["'(])cid:([^"')\s>]+)/gi, (m, q: string, cid: string) => {
+    const p = inline?.[decodeURIComponent(cid)]
+    return p ? `${q}${location.origin}${base}/${p.blobId}?${new URLSearchParams({ name: p.name, type: p.type, inline: '1' })}` : m
+  })
+
+const MAX_ATTACH = 20 * 1024 * 1024
+const encode = (f: File) => new Promise<{ name: string; type: string; data: string }>((ok, fail) => {
+  const r = new FileReader()
+  r.onload = () => ok({ name: f.name, type: f.type, data: String(r.result).split(',')[1] || '' })
+  r.onerror = () => fail(new Error(`Couldn't read ${f.name}`))
+  r.readAsDataURL(f)
+})
+
 function Html({ html, images }: { html: string; images: boolean }) {
   const ref = useRef<HTMLIFrameElement>(null)
   const [h, setH] = useState(400)
-  const csp = `default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data: cid:${images ? ' https: http:' : ''}`
+  const csp = `default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data: ${location.origin}${images ? ' https: http:' : ''}`
   const doc = `<!doctype html><meta http-equiv="Content-Security-Policy" content="${csp}"><base target="_blank"><style>html,body{margin:0}body{padding:20px 24px;font:14px/1.55 -apple-system,sans-serif;color:#1d1d1f;word-wrap:break-word}img{max-width:100%;height:auto}</style>${html}`
   return (
     <iframe

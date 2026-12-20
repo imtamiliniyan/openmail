@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useApi, post, fmtNum, type Project } from './api'
 import { Head, Loading, Failed, toHtml, fromHtml, Preview, BodyField } from './pages'
 import { Icon } from './App'
@@ -11,11 +11,14 @@ type Tpl = { id: string; subject: string; body: string; from: string; fromName: 
 type Run = { id: string; status: string; startedAt: string; contact?: { email: string }; currentStep?: { name: string } }
 
 const EVENT_LABEL: Record<string, string> = { 'contact.subscribed': 'Someone subscribes', 'contact.unsubscribed': 'Someone unsubscribes', purchase: 'Someone buys' }
-const label = (e?: string) => (e && EVENT_LABEL[e]) || e || 'an event'
+// trial-started reads as "Trial started"; the events Plunk knows get a sentence.
+const humanize = (e: string) => { const t = e.replace(/[-_.]+/g, ' ').trim(); return t.charAt(0).toUpperCase() + t.slice(1) }
+const label = (e?: string) => (e && (EVENT_LABEL[e] || humanize(e))) || 'an event'
 const waitText = (c: Record<string, unknown>) => { const n = Number(c.amount || 0), u = String(c.unit || 'days'); return `Wait ${n} ${n === 1 ? u.replace(/s$/, '') : u}` }
 const OPS: [string, string][] = [['equals', 'is'], ['notEquals', 'is not'], ['contains', 'contains'], ['greaterThan', 'is more than'], ['lessThan', 'is less than'], ['exists', 'is set'], ['notExists', 'is not set']]
 const NO_VALUE = ['exists', 'notExists']
 const fieldName = (f: unknown) => String(f || '').replace(/^(contact\.data\.|contact\.|event\.|data\.)/, '')
+const opText = (c: Record<string, unknown>) => OPS.find((o) => o[0] === c.operator)?.[1] || String(c.operator)
 const condText = (c: Record<string, unknown>) => `${fieldName(c.field)} ${OPS.find((o) => o[0] === c.operator)?.[1] || c.operator}${NO_VALUE.includes(String(c.operator)) ? '' : ` ${c.value}`}`
 const pct = (n: number, of: number) => `${Math.round((n / of) * 100)}%`
 const one = <T,>(r: { data?: T } | T) => ((r as { data?: T }).data ?? r) as T
@@ -115,6 +118,15 @@ function Canvas({ project, id, onClose }: { project: string; id: string; onClose
   const flow = q.data ? one<Flow>(q.data) : undefined
   const steps = flow?.steps || []
   const reload = () => setRev((r) => r + 1)
+  // A wide flow opens centred on its trigger instead of at the left edge.
+  const board = useRef<HTMLDivElement>(null)
+  const centred = useRef(false)
+  useEffect(() => {
+    const b = board.current
+    if (!b || centred.current || !steps.length) return
+    centred.current = true
+    b.scrollLeft = (b.scrollWidth - b.clientWidth) / 2
+  }, [steps.length])
 
   useEffect(() => {
     for (const s of steps) {
@@ -204,18 +216,26 @@ function Canvas({ project, id, onClose }: { project: string; id: string; onClose
   const card = (s: Step): ReactNode => {
     const on = sel === s.id ? 'on' : ''
     if (s.type === 'DELAY') return <button className={`cv-wait ${on}`} onClick={() => setSel(s.id)}><Icon name="clock" />{waitText(s.config)}</button>
-    let icon = 'split', kicker = '', title = s.name, foot: ReactNode = null
-    if (s.type === 'TRIGGER') { icon = 'userplus'; kicker = 'When someone'; title = label(flow.triggerConfig?.eventName).replace(/^Someone /, ''); foot = `${fmtNum(st.get(s.id)?.entered || 0)} entered` }
-    if (s.type === 'SEND_EMAIL') {
-      const n = emailNos.get(s.id)
-      const e = em.get(s.id)
-      icon = 'mail'; kicker = `Email ${n}${waited(s.id) ? '' : ' · right away'}`; title = (s.templateId && tpls[s.templateId]?.subject) || 'Loading…'
-      foot = e?.sent ? `${fmtNum(e.sent)} sent · ${pct(e.opened, e.sent)} opened · ${pct(e.clicked, e.sent)} clicked` : 'Not sent yet'
+    const stat = (n: ReactNode, l: string) => <span className="cv-stat"><b>{n}</b>{l}</span>
+    let kind = 'other', icon = 'split', kicker = '', title: ReactNode = s.name, foot: ReactNode = null
+    if (s.type === 'TRIGGER') {
+      kind = 'trigger'; icon = 'userplus'; kicker = 'Starts when'; title = label(flow.triggerConfig?.eventName)
+      foot = stat(fmtNum(st.get(s.id)?.entered || 0), 'entered')
     }
-    if (s.type === 'CONDITION') { kicker = 'If they'; title = condText(s.config); const c = st.get(s.id); foot = `${fmtNum(c?.yes || 0)} yes · ${fmtNum(c?.no || 0)} no` }
-    if (!['TRIGGER', 'SEND_EMAIL', 'CONDITION'].includes(s.type)) { kicker = s.type.toLowerCase().replace(/_/g, ' '); foot = 'Edit this step in the Plunk dashboard' }
+    if (s.type === 'SEND_EMAIL') {
+      const e = em.get(s.id)
+      kind = 'email'; icon = 'mail'; kicker = `Email ${emailNos.get(s.id)}${waited(s.id) ? '' : ', right away'}`; title = (s.templateId && tpls[s.templateId]?.subject) || 'Loading…'
+      foot = e?.sent ? <>{stat(fmtNum(e.sent), 'sent')}{stat(pct(e.opened, e.sent), 'opened')}{stat(pct(e.clicked, e.sent), 'clicked')}</> : <span className="cv-stat">Not sent yet</span>
+    }
+    if (s.type === 'CONDITION') {
+      const c = st.get(s.id), cf = s.config
+      kind = 'cond'; kicker = 'If'
+      title = <><span className="cv-tok">{fieldName(cf.field) || 'a field'}</span> {opText(cf)}{!NO_VALUE.includes(String(cf.operator)) && <> <span className="cv-tok">{String(cf.value ?? '')}</span></>}</>
+      foot = <>{stat(fmtNum(c?.yes || 0), 'yes')}{stat(fmtNum(c?.no || 0), 'no')}</>
+    }
+    if (!['TRIGGER', 'SEND_EMAIL', 'CONDITION'].includes(s.type)) { kicker = humanize(s.type.toLowerCase()); foot = <span className="cv-stat">Edit this step in the Plunk dashboard</span> }
     return (
-      <button className={`cv-card ${on}`} onClick={() => setSel(s.id)}>
+      <button className={`cv-card ${kind} ${on}`} onClick={() => setSel(s.id)}>
         <span className="cv-head"><span className="cv-ico"><Icon name={icon} /></span><span><small>{kicker}</small><b>{title}</b></span></span>
         {foot && <span className="cv-foot">{foot}</span>}
       </button>
@@ -230,11 +250,11 @@ function Canvas({ project, id, onClose }: { project: string; id: string; onClose
     if (s.type === 'CONDITION') {
       return <>{card(s)}<div className="cv-split">{(['yes', 'no'] as const).map((b) => {
         const t = s.outgoingTransitions.find((x) => x.condition?.branch === b)
-        return <div className="cv-branch" key={b}><span className="cv-tag">{b === 'yes' ? 'Yes' : 'No'}</span>{t ? <>{plus({ tr: t })}{node(t.toStepId)}</> : plus({ from: s.id, branch: b }, true)}</div>
+        return <div className={`cv-branch ${b}`} key={b}><span className="cv-tag">{b === 'yes' ? 'Yes' : 'No'}</span>{t ? <>{plus({ tr: t })}{node(t.toStepId)}</> : <>{plus({ from: s.id, branch: b }, true)}<span className="cv-end">Ends here</span></>}</div>
       })}</div></>
     }
     const t = s.outgoingTransitions?.[0]
-    return <>{card(s)}{t ? <>{plus({ tr: t })}{node(t.toStepId)}</> : s.type !== 'EXIT' && plus({ from: s.id }, true)}</>
+    return <>{card(s)}{t ? <>{plus({ tr: t })}{node(t.toStepId)}</> : s.type !== 'EXIT' && <>{plus({ from: s.id }, true)}<span className="cv-end">Ends here</span></>}</>
   }
   const trig = steps.find((s) => s.type === 'TRIGGER')
   if (trig) walk(trig.id)
@@ -243,17 +263,16 @@ function Canvas({ project, id, onClose }: { project: string; id: string; onClose
 
   return (
     <>
-      <Head title={flow.name}>
+      <Head title={flow.name} back={{ label: 'Automations', onClick: onClose }}>
         <span className="cv-actions">
           <span className={`pill-s ${flow.enabled ? 'sent' : 'draft'}`}>{flow.enabled ? 'On' : 'Off'}</span>
-          <button className="ghost sm" onClick={() => setSel(sel === 'people' ? null : 'people')}><Icon name="users" />People</button>
-          <button className="ghost sm" onClick={onClose}>Back</button>
+          <button className={`ghost sm ${sel === 'people' ? 'on' : ''}`} onClick={() => setSel(sel === 'people' ? null : 'people')} aria-pressed={sel === 'people'}><Icon name="users" />People</button>
           <button className={flow.enabled ? 'ghost sm' : 'pill sm-pill'} onClick={toggle} disabled={busy}>{flow.enabled ? 'Turn off' : 'Turn on'}</button>
         </span>
       </Head>
       {err && <p className="bad small">{err}</p>}
       <div className="cv">
-        <div className="cv-board"><div className="cv-col">{tree}</div></div>
+        <div className="cv-board" ref={board}><div className="cv-col">{tree}</div></div>
         <aside className="card cv-panel editor">
           {sel === 'people' ? <People project={project} id={id} /> : picked ? (
             <StepPanel key={`${picked.id}${rev}${picked.templateId && tpls[picked.templateId] ? 't' : ''}`} project={project} flow={flow} step={picked} tpl={picked.templateId ? tpls[picked.templateId] : undefined} no={emailNos.get(picked.id)}
@@ -344,17 +363,22 @@ function StepPanel({ project, flow, step, tpl, no, brand, busy, onSaved, onRemov
       <h2>Email {no}</h2>
       <div className="add-grid">
         <label className="wide"><span>Subject</span><input value={subject} onChange={(e) => setSubject(e.target.value)} /></label>
-        <label><span>From name</span><input value={from.name} onChange={(e) => setFrom({ ...from, name: e.target.value })} placeholder={brand?.name} /></label>
-        <label><span>From address</span><select value={fromEmail} onChange={(e) => setFrom({ ...from, email: e.target.value })}>{[...new Set([fromEmail, ...(brand?.mailboxes || [])])].filter(Boolean).map((m) => <option key={m}>{m}</option>)}</select></label>
+        <label className="wide"><span>From name</span><input value={from.name} onChange={(e) => setFrom({ ...from, name: e.target.value })} placeholder={brand?.name} /></label>
+        <label className="wide"><span>From address</span><select value={fromEmail} onChange={(e) => setFrom({ ...from, email: e.target.value })}>{[...new Set([fromEmail, ...(brand?.mailboxes || [])])].filter(Boolean).map((m) => <option key={m}>{m}</option>)}</select></label>
         <label className="wide"><BodyField value={text} onChange={setText} brand={project} subject={subject} rows={8} /></label>
       </div>
       <Preview title={subject || 'Untitled'} sub={<>From {from.name || brand?.name} &lt;{fromEmail}&gt;</>} html={toHtml(text, project, subject)} />
     </>
   } else if (step.type === 'DELAY') {
-    body = <><h2>Wait</h2><div className="cv-row">
-      <input type="number" min={1} max={365} value={amount} onChange={(e) => setAmount(Math.max(1, Math.min(365, Number(e.target.value) || 1)))} />
-      <select value={unit} onChange={(e) => setUnit(e.target.value)}>{['minutes', 'hours', 'days'].map((u) => <option key={u}>{u}</option>)}</select>
-      <span className="small faint">then carry on</span></div></>
+    const presets: [number, string, string][] = [[1, 'hours', '1 hour'], [1, 'days', '1 day'], [3, 'days', '3 days'], [7, 'days', '1 week'], [14, 'days', '2 weeks']]
+    body = <><h2>Wait</h2>
+      <div className="cv-row">
+        <input type="number" inputMode="numeric" min={1} max={365} value={amount} aria-label="How long" onChange={(e) => setAmount(Math.max(1, Math.min(365, Number(e.target.value) || 1)))} />
+        <select value={unit} aria-label="Unit" onChange={(e) => setUnit(e.target.value)}>{['minutes', 'hours', 'days'].map((u) => <option key={u}>{u}</option>)}</select>
+        <span className="small faint">then carry on</span>
+      </div>
+      <div className="cv-presets">{presets.map(([n, u, l]) => <button key={l} type="button" className={`chip-btn ${amount === n && unit === u ? 'on' : ''}`} onClick={() => { setAmount(n); setUnit(u) }}>{l}</button>)}</div>
+    </>
   } else if (step.type === 'CONDITION') {
     ready = !!field && (NO_VALUE.includes(op) || value !== '')
     body = <><h2>If they</h2><div className="add-grid">
