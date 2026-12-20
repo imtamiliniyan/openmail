@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { useApi, post, fmtNum, type Project } from './api'
+import { useApi, post, fmtNum, ago, type Project } from './api'
+import { FilterMenu, ViewToggle, useView, SearchBox } from './insights'
 import { Head, Loading, Failed, toHtml, fromHtml, Preview, BodyField } from './pages'
 import { Icon } from './App'
 
 type Tr = { id: string; toStepId: string; condition: { branch?: string } | null }
 type Step = { id: string; type: string; name: string; config: Record<string, unknown>; templateId: string | null; outgoingTransitions: Tr[] }
-type Flow = { id: string; name: string; enabled: boolean; triggerConfig: { eventName?: string }; _count?: { steps: number; executions: number }; steps?: Step[] }
+type Flow = { id: string; name: string; enabled: boolean; updatedAt?: string; triggerConfig: { eventName?: string }; _count?: { steps: number; executions: number }; steps?: Step[] }
 type Stats = { steps: { id: string; entered: number; yes: number; no: number }[]; emails: { id: string; sent: number; opened: number; clicked: number }[] }
 type Tpl = { id: string; subject: string; body: string; from: string; fromName: string }
 type Run = { id: string; status: string; startedAt: string; contact?: { email: string }; currentStep?: { name: string } }
@@ -27,28 +28,50 @@ export function Automations({ project }: { project: string }) {
   const [rev, setRev] = useState(0)
   const { data, error } = useApi<{ data: Flow[] }>(`${project}/workflows?pageSize=100`, rev)
   const [open, setOpen] = useState<string | 'new' | null>(null)
+  const [q, setQ] = useState('')
+  const [status, setStatus] = useState<string[]>([])
+  const [view, setView] = useView('automations')
   if (error) return <Failed error={error} />
   const close = () => { setOpen(null); setRev((r) => r + 1) }
   if (open === 'new') return <NewFlow project={project} onDone={(id) => (id ? setOpen(id) : close())} />
   if (open) return <Canvas project={project} id={open} onClose={close} />
-  const list = data?.data || []
+  const all = data?.data || []
+  const needle = q.trim().toLowerCase()
+  const list = all.filter((f) => (!status.length || status.includes(f.enabled ? 'on' : 'off')) && (!needle || f.name.toLowerCase().includes(needle)))
   return (
     <>
-      <Head title="Automations" soft="emails that send themselves"><button className="pill" onClick={() => setOpen('new')}>New automation</button></Head>
-      {!data ? <Loading /> : !list.length ? (
+      <Head title="Automations" sub={`Emails that send themselves when a contact does something.${data ? ` ${all.length} in all.` : ''}`}><button className="pill" onClick={() => setOpen('new')}><Icon name="plus" />New automation</button></Head>
+      <div className="filters">
+        <SearchBox value={q} onChange={setQ} placeholder="Search automations" />
+        <FilterMenu label="Status" options={[['on', 'Active'], ['off', 'Disabled']]} value={status} onChange={setStatus} />
+        <ViewToggle value={view} onChange={setView} />
+      </div>
+      {!data ? <Loading /> : !all.length ? (
         <div className="card empty">No automations yet. Start with a welcome series: when someone subscribes, send a welcome email, then a tip a few days later.</div>
+      ) : !list.length ? <div className="card empty">No automation matches.</div> : view === 'grid' ? (
+        <div className="card-grid">
+          {list.map((f) => (
+            <button key={f.id} className="item-card" onClick={() => setOpen(f.id)}>
+              <span className="item-top"><b>{f.name}</b><span className={`pill-s ${f.enabled ? 'sent' : 'off'}`}>{f.enabled ? 'Active' : 'Disabled'}</span></span>
+              <span className="item-sub"><Icon name="bolt" />Starts when <code>{label(f.triggerConfig?.eventName)}</code></span>
+              <span className="item-nums"><span><b>{f._count ? f._count.steps - 1 : 0}</b> steps</span><span><b>{fmtNum(f._count?.executions || 0)}</b> people through it</span></span>
+              <span className="item-foot"><span>{f.enabled ? 'Running' : 'Switched off'}</span><span>Edited {ago(f.updatedAt)}</span></span>
+            </button>
+          ))}
+        </div>
       ) : (
         <section className="card flush">
           <table className="table">
-            <thead><tr><th>Automation</th><th>Status</th><th>Starts when</th><th className="r">Steps</th><th className="r">People through it</th></tr></thead>
+            <thead><tr><th>Automation</th><th>Starts when</th><th>Status</th><th className="r">Steps</th><th className="r">People through it</th><th className="r">Edited</th></tr></thead>
             <tbody>
               {list.map((f) => (
                 <tr key={f.id} onClick={() => setOpen(f.id)}>
                   <td><b>{f.name}</b></td>
-                  <td><span className={`pill-s ${f.enabled ? 'sent' : 'draft'}`}>{f.enabled ? 'On' : 'Off'}</span></td>
-                  <td className="faint">{label(f.triggerConfig?.eventName)}</td>
+                  <td className="faint"><code>{label(f.triggerConfig?.eventName)}</code></td>
+                  <td><span className={`pill-s ${f.enabled ? 'sent' : 'off'}`}>{f.enabled ? 'Active' : 'Disabled'}</span></td>
                   <td className="r num">{f._count ? f._count.steps - 1 : '–'}</td>
                   <td className="r num">{fmtNum(f._count?.executions || 0)}</td>
+                  <td className="r faint">{ago(f.updatedAt)}</td>
                 </tr>
               ))}
             </tbody>

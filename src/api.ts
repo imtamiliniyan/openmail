@@ -38,3 +38,28 @@ export const fmtTime = (iso: string) => {
   return today ? d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : fmtDate(iso)
 }
 
+
+// The part of the address after the page, e.g. #campaigns/<id> gives <id>.
+export function useSub() {
+  const read = () => decodeURIComponent(location.hash.slice(1).split('/')[1] || '')
+  const [sub, setSub] = useState(read)
+  useEffect(() => {
+    const on = () => setSub(read())
+    addEventListener('hashchange', on)
+    return () => removeEventListener('hashchange', on)
+  }, [])
+  return sub
+}
+
+export const ago = (iso?: string | null) => {
+  if (!iso) return ''
+  const s = (Date.now() - new Date(iso).getTime()) / 1000
+  if (s < 60) return 'just now'
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`
+  if (s < 86400) { const h = Math.floor(s / 3600); return `${h} hour${h > 1 ? 's' : ''} ago` }
+  const d = Math.floor(s / 86400)
+  return d === 1 ? 'a day ago' : d < 30 ? `${d} days ago` : fmtDate(iso)
+}
+
+// The browser's time zone, so day buckets and the heatmap match the clock on the wall.
+export const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone

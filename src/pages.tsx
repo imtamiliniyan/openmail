@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { render, sourceText, stripMark } from './brandmail.mjs'
 import { SegmentEditor } from './segments'
-import { useApi, post, type Project, pct, fmtPct, fmtNum, fmtDate, fmtTime } from './api'
+import { useApi, post, type Project, pct, fmtPct, fmtNum, fmtDate, ago, TZ, useSub } from './api'
+import { Icon } from './App'
+import { ActIcon, actTitle, kind, FilterMenu, ViewToggle, useView, SearchBox, type Act } from './insights'
 
-type Rates = { sent: number; delivered: number; opened: number; clicked: number; bounced: number; complained: number; unsubscribed: number; deliveryRate: number; openRate: number; clickRate: number; bounceRate: number }
+type Rates = { sent: number; delivered: number; opened: number; clicked: number; bounced: number; complained: number; unsubscribed: number; deliveryRate: number; openRate: number; clickRate: number; bounceRate: number; complaintRate: number; unsubscribeRate: number; clickToOpenRate: number }
 type Overview = { current: Rates; previous: Rates; streams: (Rates & { stream: string })[] }
 type Bucket = { bucket: string; sent: number; delivered: number; opened: number; clicked: number }
-type Activity = { id: string; type: string; timestamp: string; contactEmail: string; metadata?: { subject?: string; campaignName?: string } }
-type Provider = { domain: string; sent: number; deliveryRate: number; openRate: number }
 type Campaign = { id: string; name: string; subject: string; status: string; from: string; fromName: string; segment?: { name: string } | null; totalRecipients: number; sentCount: number; deliveredCount: number; openedCount: number; clickedCount: number; bouncedCount: number; complainedCount: number; unsubscribedCount: number; sentAt: string | null; scheduledFor: string | null; createdAt: string; body: string }
 type Contact = { id: string; email: string; subscribed: boolean; data: Record<string, string> | null; createdAt: string }
 type Filter = { field: string; operator: string; value?: string | number; unit?: string }
@@ -18,12 +18,13 @@ type Segment = { id: string; name: string; memberCount: number; type: string; co
 export const Loading = () => <div className="empty">Loading…</div>
 export const Failed = ({ error }: { error: string }) => <div className="empty">Couldn't load this. {error}</div>
 
-export function Head({ title, soft, back, children }: { title: string; soft?: string; back?: { label: string; onClick: () => void }; children?: React.ReactNode }) {
+export function Head({ title, soft, sub, back, children }: { title: string; soft?: string; sub?: string; back?: { label: string; onClick: () => void }; children?: React.ReactNode }) {
   return (
     <div className="head">
       <div className="head-title">
         {back && <button className="crumb" onClick={back.onClick}><svg className="ico" viewBox="0 0 24 24" aria-hidden><path d="M14.5 6 8.5 12l6 6" /></svg>{back.label}</button>}
         <h1>{title}{soft && <> <span className="soft">{soft}</span></>}</h1>
+        {sub && <p className="head-sub">{sub}</p>}
       </div>
       {children}
     </div>
@@ -32,93 +33,167 @@ export function Head({ title, soft, back, children }: { title: string; soft?: st
 
 /* ---------- Overview ---------- */
 
-export function Overview({ project }: { project: string }) {
-  const ov = useApi<Overview>(`${project}/analytics/overview`)
-  const ts = useApi<{ current: Bucket[] }>(`${project}/analytics/timeseries`)
-  const act = useApi<{ data: Activity[] }>(`${project}/activity?limit=12`)
-  const dv = useApi<{ providers: Provider[] }>(`${project}/analytics/deliverability`)
+const greeting = () => { const h = new Date().getHours(); return h < 5 ? 'Good evening' : h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening' }
+
+export function Overview({ project }: { project: Project }) {
+  const id = project.id
+  const ov = useApi<Overview>(`${id}/analytics/overview`)
+  const au = useApi<{ totalContacts: number; subscribedContacts: number; current: { newContacts: number }[] }>(`${id}/analytics/audience?tz=${encodeURIComponent(TZ)}`)
+  const live = useApi<{ count: number }>(`${id}/activity/recent-count?minutes=5`)
+  const act = useApi<{ data: Act[] }>(`${id}/activity?limit=8`)
+  const ts = useApi<{ current: Bucket[] }>(`${id}/analytics/timeseries?tz=${encodeURIComponent(TZ)}`)
+  const setup = useSetup(project, au.data?.totalContacts)
 
   if (ov.error) return <Failed error={ov.error} />
   const c = ov.data?.current
   const p = ov.data?.previous
+  const ok = c ? c.bounceRate < 2 && c.complaintRate < 0.05 : true
+  const newContacts = au.data?.current.reduce((n, b) => n + b.newContacts, 0) || 0
 
   return (
     <>
-      <Head title="Overview" soft="the last 30 days" />
-      {!c ? <Loading /> : (
-        <div className="tiles">
-          <Tile label="Sent" value={fmtNum(c.sent)} prev={p?.sent} now={c.sent} />
-          <Tile label="Delivered" value={fmtPct(c.deliveryRate)} sub={`${fmtNum(c.delivered)} emails`} bar={c.deliveryRate} />
-          <Tile label="Opened" value={fmtPct(c.openRate)} sub={`${fmtNum(c.opened)} people`} bar={c.openRate} />
-          <Tile label="Clicked" value={fmtPct(c.clickRate)} sub={`${fmtNum(c.clicked)} people`} bar={c.clickRate} />
+      <div className="head">
+        <div className="head-title">
+          <h1>{greeting()}</h1>
+          <p className="head-sub">{c ? (c.sent ? `${project.name} sent ${fmtNum(c.sent)} emails in the last 30 days, and ${fmtPct(c.openRate)} were opened.` : `${project.name} hasn't sent anything in the last 30 days.`) : ' '}</p>
         </div>
-      )}
+        <span className={`live ${live.data?.count ? 'on' : ''}`}><i />{live.data?.count ? `${fmtNum(live.data.count)} events in the last 5 minutes` : 'Quiet right now'}</span>
+      </div>
 
-      <div className="grid-2 even">
+      <div className="stat-row">
+        <div className="stat">
+          <div className="stat-top"><span>Total contacts</span><span className="stat-ico"><Icon name="users" /></span></div>
+          <b>{au.data ? fmtNum(au.data.totalContacts) : '…'}</b>
+          <span className="stat-note">{au.data ? (newContacts ? `+${fmtNum(newContacts)} this month, ` : '') + `${fmtNum(au.data.subscribedContacts)} subscribed` : ' '}</span>
+        </div>
+        <div className="stat">
+          <div className="stat-top"><span>Emails sent</span><span className="stat-ico"><Icon name="mail" /></span></div>
+          <b>{c ? fmtNum(c.sent) : '…'}</b>
+          {c && p && <Change now={c.sent} prev={p.sent} />}
+        </div>
+        <div className="stat">
+          <div className="stat-top"><span>Open rate</span><span className="stat-ico"><Icon name="trend" /></span></div>
+          <b>{c ? fmtPct(c.openRate) : '…'}</b>
+          {c && p && <Change now={c.openRate} prev={p.openRate} hasPrev={p.sent > 0} points />}
+        </div>
+        <div className="stat">
+          <div className="stat-top"><span>Deliverability</span>{c && <span className={`state ${ok ? 'good' : 'warn'}`}><i />{ok ? 'Healthy' : 'Needs a look'}</span>}</div>
+          <b>{c ? fmtPct(c.deliveryRate) : '…'}</b>
+          {c && <span className="stat-note">Bounces {fmtPct(c.bounceRate)}, spam reports {fmtPct(c.complaintRate)}</span>}
+        </div>
+      </div>
+
+      <div className="grid-2 even ov-grid">
+        {setup.show ? <SetupCard setup={setup} /> : (
+          <section className="card">
+            <div className="card-head"><div><h2>Sending</h2><p className="faint small">The last 30 days</p></div><Legend /></div>
+            {ts.data ? <Chart rows={ts.data.current} /> : <Loading />}
+            <a className="card-link" href="#analytics">Open analytics<Icon name="right" /></a>
+          </section>
+        )}
         <section className="card">
-          <div className="card-head"><h2>Sending</h2><Legend /></div>
-          {ts.data ? <Chart rows={ts.data.current} /> : <Loading />}
-        </section>
-        <section className="card">
-          <div className="card-head"><h2>Where it went</h2></div>
-          {ov.data && (
-            <ul className="rows">
-              {ov.data.streams.map((s) => (
-                <li key={s.stream}>
-                  <span>{{ CAMPAIGN: 'Campaigns', TRANSACTIONAL: 'App emails', WORKFLOW: 'Automations' }[s.stream] || s.stream}</span>
-                  <span className="num">{fmtNum(s.sent)} sent</span>
-                  <span className="num faint">{s.sent ? `${fmtPct(s.openRate)} opened` : ''}</span>
+          <div className="card-head">
+            <div><h2>Recent activity</h2><p className="faint small">What's happening across {project.name}</p></div>
+            <a className="ghost sm" href="#activity">View all</a>
+          </div>
+          {act.error ? <Failed error={act.error} /> : !act.data ? <Loading /> : !act.data.data.length ? <div className="empty">Nothing yet. Sends, opens and clicks show up here.</div> : (
+            <ul className="mini-feed">
+              {act.data.data.map((a) => (
+                <li key={a.id}>
+                  <a href="#activity">
+                    <ActIcon type={a.type} />
+                    <span className="act-text"><span className="act-title"><b>{actTitle(a)}</b><span className="act-badge">{kind(a.type)[0]}</span></span><span className="act-sub"><span>{a.contactEmail}</span></span></span>
+                    <time>{ago(a.timestamp)}</time>
+                  </a>
                 </li>
               ))}
             </ul>
           )}
-          <h3>Inbox providers</h3>
-          {dv.data ? (
-            <ul className="rows">
-              {dv.data.providers.slice(0, 5).map((v) => (
-                <li key={v.domain}>
-                  <span>{v.domain}</span>
-                  <span className="num">{fmtNum(v.sent)}</span>
-                  <span className="num faint">{fmtPct(v.openRate)} opened</span>
-                </li>
-              ))}
-            </ul>
-          ) : <Loading />}
         </section>
       </div>
-
-      <section className="card">
-        <div className="card-head"><h2>Latest activity</h2></div>
-        {act.data ? (
-          <ul className="feed">
-            {act.data.data.map((a) => (
-              <li key={a.id}>
-                <span className={`tag ${a.type.split('.')[1]}`}>{label(a.type)}</span>
-                <span className="who">{a.contactEmail}</span>
-                <span className="what">{a.metadata?.campaignName || a.metadata?.subject || ''}</span>
-                <time>{fmtTime(a.timestamp)}</time>
-              </li>
-            ))}
-          </ul>
-        ) : <Loading />}
-      </section>
+      {!setup.show && <SetupDock setup={setup} />}
     </>
   )
 }
 
-const label = (t: string) =>
-  ({ 'email.sent': 'Sent', 'email.delivered': 'Delivered', 'email.opened': 'Opened', 'email.clicked': 'Clicked', 'email.bounced': 'Bounced', 'email.complained': 'Complaint', 'contact.subscribed': 'Subscribed', 'contact.unsubscribed': 'Unsubscribed' }[t] || t.replace(/^[a-z]+\./, ''))
+function Change({ now, prev, hasPrev = prev > 0, points }: { now: number; prev: number; hasPrev?: boolean; points?: boolean }) {
+  if (!hasPrev) return <span className="stat-note">{now ? <span className="chip-new"><Icon name="trend" />New</span> : null} vs the 30 days before</span>
+  const d = points ? now - prev : ((now - prev) / prev) * 100
+  return <span className="stat-note"><span className={`chip-new ${d < 0 ? 'down' : ''}`}>{d >= 0 ? '+' : '−'}{points ? `${Math.abs(d).toFixed(1)} pts` : `${Math.round(Math.abs(d))}%`}</span> vs the 30 days before</span>
+}
 
-function Tile({ label, value, sub, bar, prev, now }: { label: string; value: string; sub?: string; bar?: number; prev?: number; now?: number }) {
-  const diff = prev !== undefined && now !== undefined && prev > 0 ? Math.round(((now - prev) / prev) * 100) : null
+/* ---------- Setup checklist ---------- */
+
+type Setup = ReturnType<typeof useSetup>
+function useSetup(project: Project, contacts?: number) {
+  const dns = useApi<{ verified: boolean }>(`settings/dns/${project.id}`)
+  const camps = useApi<{ data: Campaign[] }>(`${project.id}/campaigns?limit=50`)
+  const flows = useApi<{ data: { enabled: boolean }[] }>(`${project.id}/workflows?pageSize=100`)
+  const key = `setup-min-${project.id}`
+  const [min, setMin] = useState(() => localStorage.getItem(key) === '1')
+  const steps = [
+    { k: 'Verify your sending domain', note: `Add the DNS records for ${project.domain}.`, done: dns.data?.verified, href: '#settings' },
+    { k: 'Add a mailbox', note: 'So replies land in the shared inbox.', done: !!project.mailboxes?.length, href: '#settings' },
+    { k: 'Import your contacts', note: 'Upload a CSV or add people one by one.', done: contacts === undefined ? undefined : contacts > 0, href: '#audience' },
+    { k: 'Send your first campaign', note: 'A one-off email to a segment.', done: camps.data ? camps.data.data.some((c) => c.status === 'SENT') : undefined, href: '#campaigns' },
+    { k: 'Turn on an automation', note: 'Emails that send themselves after an event.', done: flows.data ? flows.data.data.some((f) => f.enabled) : undefined, href: '#automations' },
+  ]
+  const known = steps.every((x) => x.done !== undefined)
+  const left = steps.filter((x) => !x.done).length
+  // The card sits on the overview until everything is done or it's tucked away, then it waits in the corner.
+  return { steps, left, show: known && left > 0 && !min, minimize: (v: boolean) => { localStorage.setItem(key, v ? '1' : '0'); setMin(v) } }
+}
+
+function Steps({ setup }: { setup: Setup }) {
   return (
-    <div className="tile">
-      <span className="tile-label">{label}</span>
-      <b>{value}</b>
-      {sub && <span className="tile-sub">{sub}</span>}
-      {diff !== null && <span className="tile-sub">{diff >= 0 ? '+' : ''}{diff}% on the 30 days before</span>}
-      {prev === 0 && <span className="tile-sub">Nothing sent the 30 days before</span>}
-      {bar !== undefined && <span className="meter"><i style={{ transform: `scaleX(${Math.min(bar, 100) / 100})` }} /></span>}
+    <ol className="steps">
+      {setup.steps.map((x) => (
+        <li key={x.k} className={x.done ? 'done' : ''}>
+          <span className="step-mark">{x.done && <Icon name="check" />}</span>
+          <span className="step-text"><b>{x.k}</b><span>{x.note}</span></span>
+          {!x.done && <a className="ghost sm" href={x.href}>Start</a>}
+        </li>
+      ))}
+    </ol>
+  )
+}
+
+const Ring = ({ done, all }: { done: number; all: number }) => (
+  <svg className="ring" viewBox="0 0 36 36" aria-hidden><circle cx="18" cy="18" r="15" /><circle cx="18" cy="18" r="15" className="on" style={{ strokeDasharray: `${(done / all) * 94.2} 94.2` }} /></svg>
+)
+
+function SetupCard({ setup }: { setup: Setup }) {
+  const all = setup.steps.length
+  return (
+    <section className="card setup">
+      <div className="card-head">
+        <div className="setup-title"><Ring done={all - setup.left} all={all} /><div><h2>Finish setting up</h2><p className="faint small">{all - setup.left} of {all} done</p></div></div>
+        <button className="ghost sm" onClick={() => setup.minimize(true)}>Hide</button>
+      </div>
+      <Steps setup={setup} />
+    </section>
+  )
+}
+
+function SetupDock({ setup }: { setup: Setup }) {
+  const [open, setOpen] = useState(false)
+  const all = setup.steps.length
+  if (setup.steps.some((x) => x.done === undefined)) return null
+  return (
+    <div className="dock">
+      {open && (
+        <div className="dock-panel card" role="dialog" aria-label="Setup">
+          <div className="card-head">
+            <div><h2>{setup.left ? 'Finish setting up' : 'All set'}</h2><p className="faint small">{setup.left ? `${all - setup.left} of ${all} done` : 'Domain, mailbox, contacts, a campaign and an automation.'}</p></div>
+            {setup.left > 0 && <button className="ghost sm" onClick={() => { setup.minimize(false); setOpen(false) }}>Pin to overview</button>}
+          </div>
+          <Steps setup={setup} />
+        </div>
+      )}
+      <button className={`dock-btn ${setup.left ? '' : 'done'}`} onClick={() => setOpen(!open)} aria-expanded={open}>
+        {setup.left ? <Ring done={all - setup.left} all={all} /> : <span className="dock-check"><Icon name="check" /></span>}
+        {setup.left ? `Setup ${all - setup.left} of ${all}` : 'Setup done'}
+      </button>
     </div>
   )
 }
@@ -162,46 +237,121 @@ function Chart({ rows }: { rows: Bucket[] }) {
 
 const STATUS: Record<string, string> = { SENT: 'Sent', SENDING: 'Sending', DRAFT: 'Draft', SCHEDULED: 'Scheduled', CANCELLED: 'Cancelled' }
 
+const STATUS_OPTS: [string, string][] = [['DRAFT', 'Draft'], ['SCHEDULED', 'Scheduled'], ['SENDING', 'Sending'], ['SENT', 'Sent'], ['CANCELLED', 'Cancelled']]
+const sentLine = (c: Campaign) =>
+  c.status === 'SENT' || c.status === 'SENDING' ? `Sent ${ago(c.sentAt)}` : c.status === 'SCHEDULED' ? `Sends ${fmtWhen(c.scheduledFor)}` : `Edited ${ago(c.createdAt)}`
+
 export function Campaigns({ project }: { project: string }) {
   const [rev, setRev] = useState(0)
-  const { data, error } = useApi<{ data: Campaign[]; total: number }>(`${project}/campaigns?limit=50`, rev)
-  const [openId, setOpenId] = useState<string | null>(null)
+  const { data, error } = useApi<{ data: Campaign[]; total: number }>(`${project}/campaigns?limit=100`, rev)
+  const sub = useSub()
   const [editing, setEditing] = useState<Campaign | 'new' | null>(null)
+  const [q, setQ] = useState('')
+  const [status, setStatus] = useState<string[]>([])
+  const [view, setView] = useView('campaigns')
   if (error) return <Failed error={error} />
-  const list = data?.data || []
-  const open = list.find((c) => c.id === openId)
-  const done = () => { setEditing(null); setOpenId(null); setRev((r) => r + 1) }
-
+  const done = () => { setEditing(null); setRev((r) => r + 1) }
   if (editing) return <CampaignEditor project={project} draft={editing === 'new' ? null : editing} onClose={done} />
+  if (sub) return <CampaignPage project={project} id={sub} onEdit={setEditing} />
+
+  const all = data?.data || []
+  const needle = q.trim().toLowerCase()
+  const list = all.filter((c) => (!status.length || status.includes(c.status)) && (!needle || `${c.name} ${c.subject}`.toLowerCase().includes(needle)))
+  // Drafts open in the editor, everything else on its results page.
+  const open = (c: Campaign) => (c.status === 'DRAFT' ? setEditing(c) : (location.hash = `campaigns/${c.id}`))
+  const rate = (c: Campaign, n: number) => (c.sentCount ? fmtPct(pct(n, c.deliveredCount || c.sentCount)) : '–')
+
   return (
     <>
-      <Head title="Campaigns" soft="one-off sends to a segment"><button className="pill" onClick={() => setEditing('new')}>New campaign</button></Head>
-      {!data ? <Loading /> : !list.length ? <div className="card empty">No campaigns yet.</div> : (
-        <section className="card flush">
-          <table className="table">
-            <thead>
-              <tr><th>Campaign</th><th>Status</th><th>Audience</th><th className="r">Sent to</th><th className="r">Opened</th><th className="r">Clicked</th><th className="r">Date</th></tr>
-            </thead>
-            <tbody>
-              {list.map((c) => (
-                <tr key={c.id} className={openId === c.id ? 'on' : ''} onClick={() => setOpenId(openId === c.id ? null : c.id)}>
-                  <td><b>{c.name}</b><small>{c.subject}</small></td>
-                  <td><span className={`pill-s ${c.status.toLowerCase()}`}>{STATUS[c.status] || c.status}</span></td>
-                  <td className="faint">{c.segment?.name || 'Everyone'}</td>
-                  <td className="r num">{c.totalRecipients ? fmtNum(c.totalRecipients) : '–'}</td>
-                  <td className="r num">{c.sentCount ? fmtPct(pct(c.openedCount, c.deliveredCount)) : '–'}</td>
-                  <td className="r num">{c.sentCount ? fmtPct(pct(c.clickedCount, c.deliveredCount)) : '–'}</td>
-                  <td className="r faint">{fmtDate(c.sentAt || c.scheduledFor || c.createdAt)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+      <Head title="Campaigns" sub={`One-off emails sent to a segment.${data ? ` ${fmtNum(all.length)} in all.` : ''}`}><button className="pill" onClick={() => setEditing('new')}><Icon name="plus" />New campaign</button></Head>
+      <div className="filters">
+        <SearchBox value={q} onChange={setQ} placeholder="Search campaigns" />
+        <FilterMenu label="Status" options={STATUS_OPTS} value={status} onChange={setStatus} />
+        <ViewToggle value={view} onChange={setView} />
+      </div>
+      {!data ? <Loading /> : !all.length ? <div className="card empty">No campaigns yet. A campaign is one email to a segment, like a launch note or a monthly update.</div>
+        : !list.length ? <div className="card empty">No campaign matches.</div>
+        : view === 'grid' ? (
+          <div className="card-grid">
+            {list.map((c) => (
+              <button key={c.id} className="item-card" onClick={() => open(c)}>
+                <span className="item-top"><b>{c.name}</b><span className={`pill-s ${c.status.toLowerCase()}`}>{STATUS[c.status] || c.status}</span></span>
+                <span className="item-sub">{c.subject}</span>
+                {c.sentCount ? (
+                  <span className="item-nums"><span><b>{fmtNum(c.sentCount)}</b> sent</span><span><b>{rate(c, c.openedCount)}</b> opened</span><span><b>{rate(c, c.clickedCount)}</b> clicked</span></span>
+                ) : <span className="item-nums faint">{c.status === 'DRAFT' ? 'Not sent yet' : ' '}</span>}
+                <span className="item-foot"><span><Icon name="users" />{c.segment?.name || 'Everyone'}</span><span>{sentLine(c)}</span></span>
+              </button>
+            ))}
+          </div>
+        ) : (
+          <section className="card flush">
+            <table className="table">
+              <thead><tr><th>Campaign</th><th>Status</th><th>Audience</th><th className="r">Sent to</th><th className="r">Opened</th><th className="r">Clicked</th><th className="r">Date</th></tr></thead>
+              <tbody>
+                {list.map((c) => (
+                  <tr key={c.id} onClick={() => open(c)}>
+                    <td><b>{c.name}</b><small>{c.subject}</small></td>
+                    <td><span className={`pill-s ${c.status.toLowerCase()}`}>{STATUS[c.status] || c.status}</span></td>
+                    <td className="faint">{c.segment?.name || 'Everyone'}</td>
+                    <td className="r num">{c.totalRecipients ? fmtNum(c.totalRecipients) : '–'}</td>
+                    <td className="r num">{rate(c, c.openedCount)}</td>
+                    <td className="r num">{rate(c, c.clickedCount)}</td>
+                    <td className="r faint">{fmtDate(c.sentAt || c.scheduledFor || c.createdAt)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+        )}
+    </>
+  )
+}
+
+function CampaignPage({ project, id, onEdit }: { project: string; id: string; onEdit: (c: Campaign) => void }) {
+  const { data, error } = useApi<{ data: Campaign & { replyTo?: string; segment?: { name: string; memberCount?: number } | null } }>(`${project}/campaigns/${id}`)
+  const back = { label: 'Campaigns', onClick: () => { location.hash = 'campaigns' } }
+  if (error) return <><Head title="Campaign" back={back} /><Failed error={error} /></>
+  if (!data) return <Loading />
+  const c = data.data
+  const of = c.sentCount || c.totalRecipients
+  const when = (iso?: string | null) => iso ? new Date(iso).toLocaleString('en-US', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : ''
+  const nums = [
+    { k: 'Delivered', n: c.deliveredCount }, { k: 'Clicked', n: c.clickedCount }, { k: 'Bounced', n: c.bouncedCount },
+    { k: 'Spam reports', n: c.complainedCount }, { k: 'Unsubscribed', n: c.unsubscribedCount },
+  ]
+  const editable = c.status === 'DRAFT' || c.status === 'SCHEDULED'
+  return (
+    <>
+      <Head title={c.name} back={back}>
+        <span className={`pill-s ${c.status.toLowerCase()}`}>{STATUS[c.status] || c.status}</span>
+        {editable && <button className="pill" onClick={() => onEdit(c)}>{c.status === 'DRAFT' ? 'Edit and send' : 'Edit or reschedule'}</button>}
+      </Head>
+      {c.sentCount > 0 ? (
+        <section className="card results">
+          <h2>Results</h2>
+          <p className="faint small">Sent to {fmtNum(of)} contacts on {when(c.sentAt)}.</p>
+          <div className="results-big"><b>{fmtNum(c.openedCount)}</b><span>opens</span></div>
+          <p className="faint small">{fmtPct(pct(c.openedCount, c.deliveredCount || of))} open rate, measured against the {fmtNum(c.deliveredCount || of)} emails delivered.</p>
+          <div className="results-row">
+            {nums.map((x) => <div key={x.k}><span>{x.k}</span><b>{fmtNum(x.n)}<small>{fmtPct(pct(x.n, of))}</small></b></div>)}
+          </div>
         </section>
-      )}
-      {open && (open.status === 'DRAFT' || open.status === 'SCHEDULED'
-        ? <div className="draft-bar"><span className="faint small">{open.status === 'DRAFT' ? 'This campaign is a draft.' : `Scheduled for ${fmtWhen(open.scheduledFor)}.`}</span>
-            <button className="pill" onClick={() => setEditing(open)}>{open.status === 'DRAFT' ? 'Edit and send' : 'Edit or reschedule'}</button></div>
-        : <CampaignDetail c={open} />)}
+      ) : <div className="card empty">{c.status === 'SCHEDULED' ? `Scheduled for ${when(c.scheduledFor)}. Results show up here once it sends.` : 'Not sent yet. Results show up here once it sends.'}</div>}
+      <div className="grid-2 detail">
+        <Preview title={c.subject} sub={<>From {c.fromName ? `${c.fromName} <${c.from}>` : c.from}</>} html={c.body} />
+        <section className="card info">
+          <h2>Campaign info</h2>
+          <dl>
+            <dt>Audience</dt><dd><Icon name="users" />{c.segment?.name || 'Everyone'}{c.segment?.memberCount !== undefined && <small>{fmtNum(c.segment.memberCount)} contacts now</small>}</dd>
+            <dt>From</dt><dd>{c.fromName ? `${c.fromName} <${c.from}>` : c.from}</dd>
+            {c.replyTo && <><dt>Replies go to</dt><dd>{c.replyTo}</dd></>}
+            {c.sentAt && <><dt>Sent on</dt><dd><Icon name="send" />{when(c.sentAt)}</dd></>}
+            {!c.sentAt && c.scheduledFor && <><dt>Sends on</dt><dd><Icon name="clock" />{when(c.scheduledFor)}</dd></>}
+            <dt>Created</dt><dd>{when(c.createdAt)}</dd>
+          </dl>
+        </section>
+      </div>
     </>
   )
 }
@@ -471,39 +621,6 @@ function CampaignEditor({ project, draft, onClose }: { project: string; draft: C
         <Preview title={f.subject || 'Subject'} sub={<>From {fromName} &lt;{from}&gt;</>} html={toHtml(f.text || '', project, f.subject)} />
       </div>
     </>
-  )
-}
-
-function CampaignDetail({ c }: { c: Campaign }) {
-  const steps = [
-    { k: 'Delivered', n: c.deliveredCount, of: c.sentCount },
-    { k: 'Opened', n: c.openedCount, of: c.deliveredCount },
-    { k: 'Clicked', n: c.clickedCount, of: c.deliveredCount },
-  ]
-  const bad = [
-    { k: 'Bounced', n: c.bouncedCount }, { k: 'Complaints', n: c.complainedCount }, { k: 'Unsubscribed', n: c.unsubscribedCount },
-  ]
-  return (
-    <div className="grid-2 detail">
-      <section className="card">
-        <div className="card-head"><h2>{c.name}</h2></div>
-        <p className="faint small">From {c.fromName} &lt;{c.from}&gt;{c.sentAt && `, sent ${new Date(c.sentAt).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`}</p>
-        <div className="funnel">
-          {steps.map((s) => (
-            <div key={s.k}>
-              <span>{s.k}</span>
-              <span className="meter"><i style={{ transform: `scaleX(${pct(s.n, s.of) / 100})` }} /></span>
-              <b className="num">{fmtNum(s.n)}</b>
-              <span className="num faint">{fmtPct(pct(s.n, s.of))}</span>
-            </div>
-          ))}
-        </div>
-        <ul className="rows">
-          {bad.map((b) => <li key={b.k}><span>{b.k}</span><span className="num">{fmtNum(b.n)}</span><span /></li>)}
-        </ul>
-      </section>
-      <Preview title={c.subject} html={c.body} />
-    </div>
   )
 }
 

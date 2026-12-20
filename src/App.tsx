@@ -3,6 +3,7 @@ import { useApi, post, fmtPct, type Project } from './api'
 import { Overview, Campaigns, Audience } from './pages'
 import { Automations } from './automations'
 import { Inbox } from './inbox'
+import { Activity, Analytics } from './insights'
 import { Settings, useTheme } from './settings'
 import { setStyles, setFooters } from './brandmail.mjs'
 
@@ -12,6 +13,7 @@ const NAV = [
   { group: 'Email', items: [{ id: 'overview', label: 'Overview', icon: 'grid' }, { id: 'inbox', label: 'Inbox', icon: 'inbox' }] },
   { group: 'Marketing', items: [{ id: 'campaigns', label: 'Campaigns', icon: 'send' }, { id: 'automations', label: 'Automations', icon: 'flow' }] },
   { group: 'People', items: [{ id: 'audience', label: 'Audience', icon: 'users' }] },
+  { group: 'Insights', items: [{ id: 'activity', label: 'Activity', icon: 'pulse' }, { id: 'analytics', label: 'Analytics', icon: 'chart' }] },
 ] as const
 type Page = (typeof NAV)[number]['items'][number]['id'] | 'settings'
 
@@ -26,6 +28,27 @@ export function Icon({ name }: { name: string }) {
     flow: 'M13.5 2.5 4.5 13.5h7l-1 8 9-11h-7l1-8Z',
     users: 'M16 19v-1.5a3.5 3.5 0 0 0-3.5-3.5h-5A3.5 3.5 0 0 0 4 17.5V19M10 10.5a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM20 19v-1.5a3.5 3.5 0 0 0-2.5-3.35M15.5 4.6a3 3 0 0 1 0 5.8',
     chevron: 'm8 10 4 4 4-4',
+    pulse: 'M3 12h4l2.5-6 5 12 2.5-6H21',
+    chart: 'M4 20V10M10 20V4M16 20v-7M22 20H2',
+    eye: 'M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12ZM12 14.8a2.8 2.8 0 1 0 0-5.6 2.8 2.8 0 0 0 0 5.6Z',
+    click: 'M9 9l11 4.2-4.6 1.8-1.8 4.6L9 9ZM5.5 2.5v3M2.5 5.5h3M4 13l2-2M13 4l-2 2',
+    delivered: 'M12 20.5a8.5 8.5 0 1 0 0-17 8.5 8.5 0 0 0 0 17ZM8 12.2l2.7 2.7L16 9.5',
+    bounce: 'M12 20.5a8.5 8.5 0 1 0 0-17 8.5 8.5 0 0 0 0 17ZM9 9l6 6M15 9l-6 6',
+    alert: 'M12 3.5 21.5 20h-19L12 3.5ZM12 10v4.5M12 17.5h.01',
+    bolt: 'M13.5 2.5 4.5 13.5h7l-1 8 9-11h-7l1-8Z',
+    userminus: 'M9.5 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7ZM3 20c.6-3.4 3.2-5.5 6.5-5.5 1.6 0 3 .5 4.1 1.4M15 16h6',
+    trend: 'M3 17l6-6 4 4 8-8M15 7h6v6',
+    shield: 'M12 3 4.5 6v5.5c0 4.6 3.2 8 7.5 9.5 4.3-1.5 7.5-4.9 7.5-9.5V6L12 3Z',
+    plus: 'M12 5v14M5 12h14',
+    pluscircle: 'M12 20.5a8.5 8.5 0 1 0 0-17 8.5 8.5 0 0 0 0 17ZM12 8.5v7M8.5 12h7',
+    list: 'M8.5 6h11.5M8.5 12h11.5M8.5 18h11.5M4 6h.01M4 12h.01M4 18h.01',
+    search: 'M11 18.5a7.5 7.5 0 1 0 0-15 7.5 7.5 0 0 0 0 15ZM20.5 20.5l-4.2-4.2',
+    check: 'M5 12.5l4.5 4.5L19 7.5',
+    calendar: 'M4.5 6h15v14h-15zM4.5 10.5h15M8.5 3.5v4M15.5 3.5v4',
+    right: 'M10 7l5 5-5 5',
+    left: 'M14 7l-5 5 5 5',
+    x: 'M6 6l12 12M18 6 6 18',
+    rocket: 'M12.5 15.5 8.5 11.5c1.7-4.4 5-7.6 10.5-8 .1 5.5-3.3 8.8-6.5 12ZM8.5 11.5 5 11l2.5-3.5h4M12.5 15.5l.5 3.5 3.5-2.5v-4M6.5 17.5c-1 .5-2 1.5-2 3 1.5 0 2.5-1 3-2',
     inbox: 'M3 13h5l1.5 2.5h5L16 13h5M5.5 5h13L21 13v5.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5V13l2.5-8Z',
     panel: 'M4 5h16v14H4zM9.5 5v14',
     sun: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8ZM12 2.5v2M12 19.5v2M4.6 4.6l1.4 1.4M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4',
@@ -38,7 +61,7 @@ export function Icon({ name }: { name: string }) {
 
 const pageFromHash = (): Page => {
   const h = location.hash.slice(1).split('/')[0]
-  return (['overview', 'inbox', 'campaigns', 'automations', 'audience', 'settings'] as Page[]).includes(h as Page) ? (h as Page) : 'overview'
+  return (['overview', 'inbox', 'activity', 'analytics', 'campaigns', 'automations', 'audience', 'settings'] as Page[]).includes(h as Page) ? (h as Page) : 'overview'
 }
 
 export default function App() {
@@ -114,8 +137,10 @@ export default function App() {
       <div className="main">
         <HealthBar key={project.id} project={project.id} />
         <main className={`content ${page}-page`} key={`${project.id}-${page}`}>
-          {page === 'overview' && <Overview project={project.id} />}
+          {page === 'overview' && <Overview project={project} />}
           {page === 'inbox' && <Inbox project={project} />}
+          {page === 'activity' && <Activity project={project.id} />}
+          {page === 'analytics' && <Analytics project={project.id} />}
           {page === 'campaigns' && <Campaigns project={project.id} />}
           {page === 'automations' && <Automations project={project.id} />}
           {page === 'audience' && <Audience project={project.id} />}
