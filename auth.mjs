@@ -38,7 +38,8 @@ const sign = async (v) => createHmac('sha256', await sessionKey()).update(v).dig
 const secure = (req) => req.headers['x-forwarded-proto'] === 'https' || !!req.socket.encrypted
 const cookie = (req, value, age) => `${COOKIE}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${age}${secure(req) ? '; Secure' : ''}`
 
-// The signed-in user for this request, from the session cookie, or from Basic auth (used by mcp.mjs).
+// The signed-in user for this request, from the session cookie, or from Basic auth sent by mcp.mjs.
+// Browsers remember Basic logins and resend them, which would undo Sign out, so they only count with the agent header.
 export async function user(req) {
   const c = (req.headers.cookie || '').split(/;\s*/).find((x) => x.startsWith(`${COOKIE}=`))?.slice(COOKIE.length + 1)
   if (c) {
@@ -47,7 +48,7 @@ export async function user(req) {
     if (sig && sig.length === want.length && timingSafeEqual(Buffer.from(sig), Buffer.from(want)) && +exp > Date.now()) return Buffer.from(u, 'base64url').toString()
   }
   const basic = req.headers.authorization?.match(/^Basic (.+)$/)?.[1]
-  if (basic && !blocked(req)) {
+  if (basic && req.headers['x-openmail-client'] === 'mcp' && !blocked(req)) {
     const [u, ...p] = Buffer.from(basic, 'base64').toString().split(':')
     if (await verify(u, p.join(':'))) return u
     failed(req)
