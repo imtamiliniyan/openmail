@@ -8,9 +8,9 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "preview": "vite preview",
-    "secret": "node secrets.mjs",
+    "secret": "node lib/secrets.mjs",
     "start": "./start.sh",
-    "deploy": "./deploy.sh"
+    "deploy": "scripts/deploy.sh"
   },
   "dependencies": {
     "react": "^19.3.1",

@@ -26,8 +26,9 @@ dist-ssr
 # OpenMail: your settings and data, never committed
 .env
 data/
-server/.env
-server/stalwart.env
-server/stalwart-tls/
+mail-server/.env
+mail-server/stalwart.env
+mail-server/stalwart-tls/
+mail-server/stalwart-config.json
 PRODUCT.md
 .impeccable/

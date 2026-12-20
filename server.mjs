@@ -3,12 +3,12 @@
 import { createServer } from 'node:http'
 import { readFile, writeFile, mkdir } from 'node:fs/promises'
 import { extname, join, normalize } from 'node:path'
-import * as inbox from './inbox.mjs'
-import * as domains from './domains.mjs'
-import * as cloudflare from './cloudflare.mjs'
-import * as secrets from './secrets.mjs'
-import * as avatars from './avatars.mjs'
-import * as auth from './auth.mjs'
+import * as inbox from './lib/inbox.mjs'
+import * as domains from './lib/domains.mjs'
+import * as cloudflare from './lib/cloudflare.mjs'
+import * as secrets from './lib/secrets.mjs'
+import * as avatars from './lib/avatars.mjs'
+import * as auth from './lib/auth.mjs'
 
 // Settings come from .env (see .env.example), which start.sh loads.
 for (const v of ['PLUNK_API', 'MAIL_HOST']) if (!process.env[v]) { console.error(`OpenMail: set ${v} in .env (see .env.example)`); process.exit(1) }
@@ -242,10 +242,10 @@ createServer(async (req, res) => {
     const write = req.method !== 'GET'
     if (write) {
       const allowed = {
-        POST: /^(campaigns(\/[\w-]+\/(test|send|cancel|duplicate))?|workflows(\/[\w-]+\/steps)?|templates|segments|contacts(\/import)?)$/,
+        POST: /^(campaigns(\/[\w-]+\/(test|send|cancel|duplicate))?|workflows(\/[\w-]+\/(steps|transitions(\/[\w-]+\/insert-step)?))?|templates|segments|contacts(\/import)?)$/,
         PUT: /^campaigns\/[\w-]+$/,
         PATCH: /^(workflows\/[\w-]+(\/steps\/[\w-]+)?|templates\/[\w-]+|segments\/[\w-]+)$/,
-        DELETE: /^(campaigns|workflows|templates|segments|contacts)\/[\w-]+$/,
+        DELETE: /^((campaigns|workflows|templates|segments|contacts)\/[\w-]+|workflows\/[\w-]+\/(steps|transitions)\/[\w-]+)$/,
       }
       const ok = (fromAgent(req) ? AGENT_WRITES : allowed)[req.method]?.test(m[2])
       if (!ok) return send(res, 405, { error: 'not allowed' })
@@ -262,6 +262,16 @@ createServer(async (req, res) => {
         const r = await fetch(`${PLUNK}/contacts/import`, { method: 'POST', headers: { authorization: `Bearer ${key}` }, body: form })
         return send(res, r.status, await r.text())
       } catch { return send(res, 502, { error: 'Plunk did not answer' }) }
+    }
+    // Per-step numbers for the automation canvas. Plunk's API doesn't give them, so they're read from its database,
+    // after Plunk confirms this brand's key can see the automation.
+    const stats = !write && m[2].match(/^workflows\/([\w-]+)\/stats$/)
+    if (stats) {
+      try {
+        const own = await fetch(`${PLUNK}/workflows/${stats[1]}`, { headers: { authorization: `Bearer ${key}` } })
+        if (!own.ok) return send(res, own.status, { error: 'unknown automation' })
+        return send(res, 200, await domains.plunkAdmin({ action: 'flowStats', workflowId: stats[1] }))
+      } catch (e) { return send(res, 502, { error: e.message }) }
     }
     // Plunk's campaign test only reaches its own logins, so a test goes out as a one-off email to any address.
     const test = write && m[2].match(/^campaigns\/([\w-]+)\/test$/)

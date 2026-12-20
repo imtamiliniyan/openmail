@@ -1,21 +1,33 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { useApi, post, fmtNum, type Project } from './api'
 import { Head, Loading, Failed, toHtml, fromHtml, Preview, BodyField } from './pages'
+import { Icon } from './App'
 
-type Step = { id: string; type: string; name: string; config: Record<string, unknown>; templateId: string | null; outgoingTransitions?: { toStepId: string }[] }
-type Flow = { id: string; name: string; enabled: boolean; triggerConfig: { eventName?: string }; createdAt: string; _count?: { steps: number; executions: number }; steps?: Step[] }
-type Item = { only?: string; delayId?: string; emailId?: string; templateId?: string; amount: number; unit: string; subject: string; text: string; was?: string }
+type Tr = { id: string; toStepId: string; condition: { branch?: string } | null }
+type Step = { id: string; type: string; name: string; config: Record<string, unknown>; templateId: string | null; outgoingTransitions: Tr[] }
+type Flow = { id: string; name: string; enabled: boolean; triggerConfig: { eventName?: string }; _count?: { steps: number; executions: number }; steps?: Step[] }
+type Stats = { steps: { id: string; entered: number; yes: number; no: number }[]; emails: { id: string; sent: number; opened: number; clicked: number }[] }
+type Tpl = { id: string; subject: string; body: string; from: string; fromName: string }
+type Run = { id: string; status: string; startedAt: string; contact?: { email: string }; currentStep?: { name: string } }
 
 const EVENT_LABEL: Record<string, string> = { 'contact.subscribed': 'Someone subscribes', 'contact.unsubscribed': 'Someone unsubscribes', purchase: 'Someone buys' }
 const label = (e?: string) => (e && EVENT_LABEL[e]) || e || 'an event'
-const waitText = (i: Item) => (i.amount ? `Wait ${i.amount} ${i.amount === 1 ? i.unit.replace(/s$/, '') : i.unit}` : 'Right away')
+const waitText = (c: Record<string, unknown>) => { const n = Number(c.amount || 0), u = String(c.unit || 'days'); return `Wait ${n} ${n === 1 ? u.replace(/s$/, '') : u}` }
+const OPS: [string, string][] = [['equals', 'is'], ['notEquals', 'is not'], ['contains', 'contains'], ['greaterThan', 'is more than'], ['lessThan', 'is less than'], ['exists', 'is set'], ['notExists', 'is not set']]
+const NO_VALUE = ['exists', 'notExists']
+const fieldName = (f: unknown) => String(f || '').replace(/^(contact\.data\.|contact\.|event\.|data\.)/, '')
+const condText = (c: Record<string, unknown>) => `${fieldName(c.field)} ${OPS.find((o) => o[0] === c.operator)?.[1] || c.operator}${NO_VALUE.includes(String(c.operator)) ? '' : ` ${c.value}`}`
+const pct = (n: number, of: number) => `${Math.round((n / of) * 100)}%`
+const one = <T,>(r: { data?: T } | T) => ((r as { data?: T }).data ?? r) as T
 
 export function Automations({ project }: { project: string }) {
   const [rev, setRev] = useState(0)
   const { data, error } = useApi<{ data: Flow[] }>(`${project}/workflows?pageSize=100`, rev)
   const [open, setOpen] = useState<string | 'new' | null>(null)
   if (error) return <Failed error={error} />
-  if (open) return <Builder project={project} id={open === 'new' ? null : open} onClose={() => { setOpen(null); setRev((r) => r + 1) }} />
+  const close = () => { setOpen(null); setRev((r) => r + 1) }
+  if (open === 'new') return <NewFlow project={project} onDone={(id) => (id ? setOpen(id) : close())} />
+  if (open) return <Canvas project={project} id={open} onClose={close} />
   const list = data?.data || []
   return (
     <>
@@ -44,171 +56,325 @@ export function Automations({ project }: { project: string }) {
   )
 }
 
-// Follow the transitions from the trigger, so steps come out in the order they run.
-function ordered(steps: Step[]) {
-  const by = new Map(steps.map((s) => [s.id, s]))
-  const out: Step[] = []
-  let cur = steps.find((s) => s.type === 'TRIGGER')
-  while (cur && out.length <= steps.length) { out.push(cur); cur = by.get(cur.outgoingTransitions?.[0]?.toStepId || '') }
-  return out
+// The "Starts when" picker: events this brand's app has sent, plus new subscribers, plus any other name.
+function EventPick({ project, value, onChange }: { project: string; value: string; onChange: (v: string) => void }) {
+  const events = (useApi<{ eventNames: string[] }>(`${project}/events/names`).data?.eventNames || []).filter((e) => !e.startsWith('email.'))
+  const known = [...new Set(['contact.subscribed', ...events])]
+  const [custom, setCustom] = useState(!!value && !known.includes(value) && !!events.length)
+  return (
+    <label className="wide"><span>Starts when</span>
+      <select value={custom ? '__other' : value} onChange={(e) => { const v = e.target.value; setCustom(v === '__other'); onChange(v === '__other' ? '' : v) }}>
+        {!value && !custom && <option value="">Pick an event…</option>}
+        {[...new Set([...known, ...(value && !custom ? [value] : [])])].map((e) => <option key={e} value={e}>{label(e)}</option>)}
+        <option value="__other">Another event…</option>
+      </select>
+      {custom && <input value={value} onChange={(e) => onChange(e.target.value.trim())} placeholder="Event name your app will send, e.g. signup" autoFocus />}
+      <small className="faint">{custom ? 'It starts when your app sends this event for a contact (README, section 4, Contacts).' : 'Events your app has sent so far, plus new subscribers.'}</small>
+    </label>
+  )
 }
 
-function Builder({ project, id, onClose }: { project: string; id: string | null; onClose: () => void }) {
-  const brand = useApi<Project[]>('projects').data?.find((p) => p.id === project)
-  const [custom, setCustom] = useState(false)
-  const events = (useApi<{ eventNames: string[] }>(`${project}/events/names`).data?.eventNames || []).filter((e) => !e.startsWith('email.'))
-  const [flow, setFlow] = useState<Flow | null>(null)
+function NewFlow({ project, onDone }: { project: string; onDone: (id: string | null) => void }) {
   const [name, setName] = useState('')
-  const [event, setEvent] = useState('')
-  const [from, setFrom] = useState({ name: '', email: '' })
-  const [items, setItems] = useState<Item[]>([{ amount: 0, unit: 'days', subject: '', text: '' }])
-  const [odd, setOdd] = useState(false)
-  const [focus, setFocus] = useState(0)
-  const [busy, setBusy] = useState('')
-  const [msg, setMsg] = useState<{ ok?: string; err?: string }>({})
-  const [loading, setLoading] = useState(!!id)
-
-  useEffect(() => {
-    if (!id) return
-    ;(async () => {
-      const r = await fetch(`/api/${project}/workflows/${id}`).then((x) => x.json())
-      const f: Flow = r.data || r
-      setFlow(f); setName(f.name); setEvent(f.triggerConfig?.eventName || '')
-      const steps = ordered(f.steps || [])
-      setOdd(steps.length !== (f.steps || []).length || steps.some((s) => !['TRIGGER', 'DELAY', 'CONDITION', 'SEND_EMAIL'].includes(s.type)))
-      const out: Item[] = []
-      let wait: Step | null = null, only = ''
-      for (const s of steps) {
-        if (s.type === 'DELAY') wait = s
-        if (s.type === 'CONDITION') only = `${String(s.config.field).replace(/^data\./, '')} ${s.config.operator === 'notEquals' ? 'is not' : 'is'} ${s.config.value}`
-        if (s.type !== 'SEND_EMAIL' || !s.templateId) continue
-        const t = await fetch(`/api/${project}/templates/${s.templateId}`).then((x) => x.json()).then((x) => x.data || x)
-        const text = fromHtml(t.body || '')
-        out.push({ only: only || undefined, delayId: wait?.id, emailId: s.id, templateId: s.templateId, amount: Number(wait?.config.amount || 0), unit: String(wait?.config.unit || 'days'), subject: t.subject || '', text, was: JSON.stringify([wait?.config.amount, wait?.config.unit, t.subject, text]) })
-        if (!out[1]) setFrom({ name: t.fromName || '', email: t.from || '' })
-        wait = null; only = ''
-      }
-      setItems(out.length ? out : [{ amount: 0, unit: 'days', subject: '', text: '' }])
-      setLoading(false)
-    })().catch((e) => { setMsg({ err: e.message }); setLoading(false) })
-  }, [id, project])
-
-  const fromEmail = from.email || (brand ? `hello@${brand.domain}` : '')
-  const fromName = from.name || brand?.name || ''
-  const ready = name.trim() && event.trim() && items.every((i) => i.subject.trim() && i.text.trim()) && fromEmail
-  const setItem = (n: number, patch: Partial<Item>) => setItems(items.map((it, i) => (i === n ? { ...it, ...patch } : it)))
-
-  const run = (what: string, fn: () => Promise<string | void>) => async () => {
-    setBusy(what); setMsg({})
-    try { const ok = await fn(); if (ok) setMsg({ ok }) } catch (e) { setMsg({ err: (e as Error).message }) } finally { setBusy('') }
+  const [event, setEvent] = useState('contact.subscribed')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const create = async () => {
+    setBusy(true); setErr('')
+    try { const f = one(await post<Flow>(`${project}/workflows`, { name: name.trim(), eventName: event, enabled: false })); onDone(f.id) }
+    catch (e) { setErr((e as Error).message); setBusy(false) }
   }
-
-  const save = run('save', async () => {
-    let wid = flow?.id
-    if (!wid) {
-      const r = await post<{ data?: Flow; id?: string }>(`${project}/workflows`, { name: name.trim(), eventName: event.trim(), enabled: false })
-      wid = r.data?.id || r.id
-    } else {
-      await post(`${project}/workflows/${wid}`, { name: name.trim(), ...(event !== flow?.triggerConfig?.eventName ? { triggerConfig: { eventName: event.trim() } } : {}) }, 'PATCH')
-      const trig = flow?.steps?.find((s) => s.type === 'TRIGGER')
-      if (trig && event !== flow?.triggerConfig?.eventName) await post(`${project}/workflows/${wid}/steps/${trig.id}`, { config: { eventName: event.trim() }, name: `Trigger: ${event.trim()}` }, 'PATCH')
-    }
-    const tpl = (i: Item, n: number) => ({ name: `${name.trim()} ${n + 1}: ${i.subject.trim()}`.slice(0, 100), subject: i.subject.trim(), body: toHtml(i.text, project, i.subject.trim()), from: fromEmail, fromName })
-    for (const [n, i] of items.entries()) {
-      if (i.emailId) {
-        if (i.delayId && i.amount > 0) await post(`${project}/workflows/${wid}/steps/${i.delayId}`, { config: { amount: i.amount, unit: i.unit }, name: waitText(i) }, 'PATCH')
-        await post(`${project}/templates/${i.templateId}`, tpl(i, n), 'PATCH')
-        continue
-      }
-      if (i.amount > 0) await post(`${project}/workflows/${wid}/steps`, { type: 'DELAY', name: waitText(i), position: { x: 0, y: n * 200 + 100 }, config: { amount: i.amount, unit: i.unit } })
-      const t = await post<{ data?: { id: string }; id?: string }>(`${project}/templates`, { ...tpl(i, n), type: 'MARKETING' })
-      const tid = t.data?.id || t.id
-      await post(`${project}/workflows/${wid}/steps`, { type: 'SEND_EMAIL', name: `Email ${n + 1}`, position: { x: 0, y: n * 200 + 200 }, config: { templateId: tid, recipient: { type: 'CONTACT' } }, templateId: tid })
-    }
-    onClose()
-  })
-
-  const toggle = run('toggle', async () => {
-    const on = !flow?.enabled
-    if (on && !confirm(`Turn on "${name}"? From now on, everyone who triggers "${label(event)}" gets ${items.length === 1 ? 'this email' : `these ${items.length} emails`}.`)) return
-    await post(`${project}/workflows/${flow!.id}`, { enabled: on }, 'PATCH')
-    setFlow({ ...flow!, enabled: on })
-    return on ? 'It\u2019s on.' : 'It\u2019s off. Nobody new enters it.'
-  })
-
-  const remove = run('delete', async () => {
-    if (!confirm(`Delete "${name}" and its emails? People already in it stop getting them.`)) return
-    await post(`${project}/workflows/${flow!.id}`, {}, 'DELETE')
-    for (const i of items) if (i.templateId) await post(`${project}/templates/${i.templateId}`, {}, 'DELETE').catch(() => {})
-    onClose()
-  })
-
-  if (loading) return <Loading />
-  const f = items[Math.min(focus, items.length - 1)]
   return (
     <>
-      <Head title={flow ? flow.name : 'New automation'}><button className="ghost sm" onClick={onClose}>Back to automations</button></Head>
-      <div className="grid-2 editor">
-        <section className="card">
-          {flow && (
-            <div className="flow-state">
-              <span className={`pill-s ${flow.enabled ? 'sent' : 'draft'}`}>{flow.enabled ? 'On' : 'Off'}</span>
-              <span className="faint small">{fmtNum(flow._count?.executions || 0)} people have gone through it.</span>
-              <span className="grow" />
-              <button className={flow.enabled ? 'ghost sm' : 'pill sm-pill'} onClick={toggle} disabled={!!busy}>{flow.enabled ? 'Turn off' : 'Turn on'}</button>
-            </div>
+      <Head title="New automation"><button className="ghost sm" onClick={() => onDone(null)}>Back to automations</button></Head>
+      <section className="card cv-new">
+        <div className="add-grid">
+          <label className="wide"><span>Name</span><input value={name} onChange={(e) => setName(e.target.value)} placeholder="Welcome series" autoFocus /></label>
+          <EventPick project={project} value={event} onChange={setEvent} />
+        </div>
+        <p className="faint small">Next you add its emails, waits and conditions on the canvas. It stays off until you turn it on.</p>
+        {err && <p className="bad small">{err}</p>}
+        <div className="editor-actions"><span className="grow" /><button className="pill" onClick={create} disabled={busy || !name.trim() || !event}>{busy ? 'Creating…' : 'Create'}</button></div>
+      </section>
+    </>
+  )
+}
+
+type At = { tr?: Tr; from?: string; branch?: string }
+
+function Canvas({ project, id, onClose }: { project: string; id: string; onClose: () => void }) {
+  const brand = useApi<Project[]>('projects').data?.find((p) => p.id === project)
+  const [rev, setRev] = useState(0)
+  const q = useApi<Flow | { data: Flow }>(`${project}/workflows/${id}`, rev)
+  const stats = useApi<Stats>(`${project}/workflows/${id}/stats`, rev).data
+  const [tpls, setTpls] = useState<Record<string, Tpl>>({})
+  const [sel, setSel] = useState<string | null>(null)
+  const [adding, setAdding] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const flow = q.data ? one<Flow>(q.data) : undefined
+  const steps = flow?.steps || []
+  const reload = () => setRev((r) => r + 1)
+
+  useEffect(() => {
+    for (const s of steps) {
+      if (s.templateId && !tpls[s.templateId]) {
+        const tid = s.templateId
+        fetch(`/api/${project}/templates/${tid}`).then((r) => r.json()).then((t) => setTpls((m) => ({ ...m, [tid]: one<Tpl>(t) }))).catch(() => {})
+      }
+    }
+  }, [steps, project]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const run = async (fn: () => Promise<void>) => {
+    setBusy(true); setErr('')
+    try { await fn() } catch (e) { setErr((e as Error).message) } finally { setBusy(false) }
+  }
+  const base = `${project}/workflows/${id}`
+  const sender = Object.values(tpls)[0]
+  const add = (type: string, at: At) => run(async () => {
+    setAdding(null)
+    const step: Record<string, unknown> = { type, position: { x: 0, y: 0 } }
+    if (type === 'SEND_EMAIL') {
+      const t = one<Tpl>(await post(`${project}/templates`, { name: `${flow?.name}: new email`.slice(0, 100), subject: 'New email', body: toHtml('Write your email here.', project, 'New email'), from: sender?.from || `hello@${brand?.domain}`, fromName: sender?.fromName || brand?.name, type: 'MARKETING' }))
+      Object.assign(step, { name: 'Email', templateId: t.id, config: { templateId: t.id, recipient: { type: 'CONTACT' } } })
+    }
+    if (type === 'DELAY') Object.assign(step, { name: 'Wait 1 day', config: { amount: 1, unit: 'days' } })
+    if (type === 'CONDITION') Object.assign(step, { name: 'If subscribed', config: { field: 'contact.subscribed', operator: 'equals', value: true } })
+    let made: Step
+    if (at.tr) made = one<Step>(await post(`${base}/transitions/${at.tr.id}/insert-step`, step))
+    else {
+      made = one<Step>(await post(`${base}/steps`, { ...step, autoConnect: false }))
+      await post(`${base}/transitions`, { fromStepId: at.from, toStepId: made.id, ...(at.branch ? { condition: { branch: at.branch } } : {}) })
+    }
+    setSel(made.id); reload()
+  })
+  const remove = (s: Step) => run(async () => {
+    if (s.type === 'CONDITION' && !confirm('Remove this condition and every step under both of its branches?')) return
+    await post(`${base}/steps/${s.id}${s.type === 'CONDITION' ? '' : '?splice=true'}`, {}, 'DELETE')
+    if (s.templateId) await post(`${project}/templates/${s.templateId}`, {}, 'DELETE').catch(() => {})
+    setSel(null); reload()
+  })
+  const toggle = () => run(async () => {
+    const on = !flow?.enabled
+    if (on && !confirm(`Turn on "${flow?.name}"? From now on, everyone who triggers "${label(flow?.triggerConfig?.eventName)}" goes through it.`)) return
+    await post(base, { enabled: on }, 'PATCH'); reload()
+  })
+  const del = () => run(async () => {
+    if (!confirm(`Delete "${flow?.name}" and its emails? People already in it stop getting them.`)) return
+    await post(base, {}, 'DELETE')
+    for (const s of steps) if (s.templateId) await post(`${project}/templates/${s.templateId}`, {}, 'DELETE').catch(() => {})
+    onClose()
+  })
+
+  if (q.error) return <Failed error={q.error} />
+  if (!flow) return <Loading />
+  const by = new Map(steps.map((s) => [s.id, s]))
+  const st = new Map(stats?.steps.map((x) => [x.id, x]))
+  const em = new Map(stats?.emails.map((x) => [x.id, x]))
+  const parent = new Map<string, Step>()
+  for (const s of steps) for (const t of s.outgoingTransitions || []) parent.set(t.toStepId, s)
+  const waited = (sid: string) => { for (let p = parent.get(sid), n = 0; p && n < 200; p = parent.get(p.id), n++) if (p.type === 'DELAY') return true; return false }
+  // Number the emails in the order they run (Yes branch before No).
+  const emailNos = new Map<string, number>()
+  const walk = (sid: string, seen = new Set<string>()) => {
+    const s = by.get(sid)
+    if (!s || seen.has(sid)) return
+    seen.add(sid)
+    if (s.type === 'SEND_EMAIL') emailNos.set(sid, emailNos.size + 1)
+    const next = s.type === 'CONDITION' ? ['yes', 'no'].map((b) => s.outgoingTransitions.find((x) => x.condition?.branch === b)) : s.outgoingTransitions?.slice(0, 1) || []
+    for (const t of next) if (t) walk(t.toStepId, seen)
+  }
+
+  const plus = (at: At, end = false) => {
+    const key = at.tr?.id || `${at.from}:${at.branch || ''}`
+    return (
+      <div className={`cv-link ${end ? 'end' : ''}`}>
+        <button className="cv-plus" onClick={() => setAdding(adding === key ? null : key)} disabled={busy} aria-label="Add a step" title="Add a step">+</button>
+        {adding === key && (
+          <div className="cv-add">
+            <button onClick={() => add('SEND_EMAIL', at)}><Icon name="mail" />Email</button>
+            <button onClick={() => add('DELAY', at)}><Icon name="clock" />Wait</button>
+            <button onClick={() => add('CONDITION', at)}><Icon name="split" />Condition</button>
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  const card = (s: Step): ReactNode => {
+    const on = sel === s.id ? 'on' : ''
+    if (s.type === 'DELAY') return <button className={`cv-wait ${on}`} onClick={() => setSel(s.id)}><Icon name="clock" />{waitText(s.config)}</button>
+    let icon = 'split', kicker = '', title = s.name, foot: ReactNode = null
+    if (s.type === 'TRIGGER') { icon = 'userplus'; kicker = 'When someone'; title = label(flow.triggerConfig?.eventName).replace(/^Someone /, ''); foot = `${fmtNum(st.get(s.id)?.entered || 0)} entered` }
+    if (s.type === 'SEND_EMAIL') {
+      const n = emailNos.get(s.id)
+      const e = em.get(s.id)
+      icon = 'mail'; kicker = `Email ${n}${waited(s.id) ? '' : ' · right away'}`; title = (s.templateId && tpls[s.templateId]?.subject) || 'Loading…'
+      foot = e?.sent ? `${fmtNum(e.sent)} sent · ${pct(e.opened, e.sent)} opened · ${pct(e.clicked, e.sent)} clicked` : 'Not sent yet'
+    }
+    if (s.type === 'CONDITION') { kicker = 'If they'; title = condText(s.config); const c = st.get(s.id); foot = `${fmtNum(c?.yes || 0)} yes · ${fmtNum(c?.no || 0)} no` }
+    if (!['TRIGGER', 'SEND_EMAIL', 'CONDITION'].includes(s.type)) { kicker = s.type.toLowerCase().replace(/_/g, ' '); foot = 'Edit this step in the Plunk dashboard' }
+    return (
+      <button className={`cv-card ${on}`} onClick={() => setSel(s.id)}>
+        <span className="cv-head"><span className="cv-ico"><Icon name={icon} /></span><span><small>{kicker}</small><b>{title}</b></span></span>
+        {foot && <span className="cv-foot">{foot}</span>}
+      </button>
+    )
+  }
+
+  const seen = new Set<string>()
+  const node = (sid: string): ReactNode => {
+    const s = by.get(sid)
+    if (!s || seen.has(sid)) return null
+    seen.add(sid)
+    if (s.type === 'CONDITION') {
+      return <>{card(s)}<div className="cv-split">{(['yes', 'no'] as const).map((b) => {
+        const t = s.outgoingTransitions.find((x) => x.condition?.branch === b)
+        return <div className="cv-branch" key={b}><span className="cv-tag">{b === 'yes' ? 'Yes' : 'No'}</span>{t ? <>{plus({ tr: t })}{node(t.toStepId)}</> : plus({ from: s.id, branch: b }, true)}</div>
+      })}</div></>
+    }
+    const t = s.outgoingTransitions?.[0]
+    return <>{card(s)}{t ? <>{plus({ tr: t })}{node(t.toStepId)}</> : s.type !== 'EXIT' && plus({ from: s.id }, true)}</>
+  }
+  const trig = steps.find((s) => s.type === 'TRIGGER')
+  if (trig) walk(trig.id)
+  const tree = trig ? node(trig.id) : null
+  const picked = sel && sel !== 'people' ? by.get(sel) : undefined
+
+  return (
+    <>
+      <Head title={flow.name}>
+        <span className="cv-actions">
+          <span className={`pill-s ${flow.enabled ? 'sent' : 'draft'}`}>{flow.enabled ? 'On' : 'Off'}</span>
+          <button className="ghost sm" onClick={() => setSel(sel === 'people' ? null : 'people')}><Icon name="users" />People</button>
+          <button className="ghost sm" onClick={onClose}>Back</button>
+          <button className={flow.enabled ? 'ghost sm' : 'pill sm-pill'} onClick={toggle} disabled={busy}>{flow.enabled ? 'Turn off' : 'Turn on'}</button>
+        </span>
+      </Head>
+      {err && <p className="bad small">{err}</p>}
+      <div className="cv">
+        <div className="cv-board"><div className="cv-col">{tree}</div></div>
+        <aside className="card cv-panel editor">
+          {sel === 'people' ? <People project={project} id={id} /> : picked ? (
+            <StepPanel key={`${picked.id}${rev}${picked.templateId && tpls[picked.templateId] ? 't' : ''}`} project={project} flow={flow} step={picked} tpl={picked.templateId ? tpls[picked.templateId] : undefined} no={emailNos.get(picked.id)}
+              onSaved={(t) => { if (t) setTpls((m) => ({ ...m, [t.id]: t })); reload() }} onRemove={() => remove(picked)} busy={busy} brand={brand} />
+          ) : (
+            <>
+              <h2>How it works</h2>
+              <p className="small faint">Click a step to edit it. Use + between steps to add an email, a wait or a condition. A condition splits people into Yes and No, and each side gets its own steps.</p>
+              <p className="small faint">Numbers on the cards count everyone who went through since it was created.</p>
+              <div className="editor-actions"><button className="ghost sm danger" onClick={del} disabled={busy}>Delete automation</button></div>
+            </>
           )}
-          {odd && <p className="small bad">This automation has steps OpenMail can't show yet. Editing here only touches the emails and waits listed.</p>}
-          <div className="add-grid">
-            <label className="wide"><span>Name</span><input value={name} onChange={(e) => setName(e.target.value)} placeholder="Welcome series" /></label>
-            <label className="wide"><span>Starts when</span>
-              <select value={custom ? '__other' : event} onChange={(e) => { const v = e.target.value; setCustom(v === '__other'); if (v !== '__other') setEvent(v); else setEvent('') }}>
-                {!event && !custom && <option value="">Pick an event…</option>}
-                {[...new Set(['contact.subscribed', ...events, ...(event && !custom ? [event] : [])])].map((e) => <option key={e} value={e}>{label(e)}</option>)}
-                <option value="__other">Another event…</option>
-              </select>
-              {custom && <input value={event} onChange={(e) => setEvent(e.target.value.trim())} placeholder="Event name your app will send, e.g. signup" autoFocus />}
-              <small className="faint">{custom ? 'It starts when your app sends this event for a contact (README, section 4, Contacts).' : 'Events your app has sent so far, plus new subscribers.'}</small>
-            </label>
-            <label><span>From name</span><input value={from.name} onChange={(e) => setFrom({ ...from, name: e.target.value })} placeholder={brand?.name} /></label>
-            <label><span>From address</span>
-              <select value={fromEmail} onChange={(e) => setFrom({ ...from, email: e.target.value })}>
-                {[...new Set([fromEmail, ...(brand?.mailboxes || [])])].filter(Boolean).map((m) => <option key={m}>{m}</option>)}
-              </select>
-            </label>
-          </div>
+        </aside>
+      </div>
+    </>
+  )
+}
 
-          <ol className="flow">
-            <li className="flow-trigger"><b>When</b> {label(event)}</li>
-            {items.map((it, n) => (
-              <li key={n} className={`flow-step ${focus === n ? 'on' : ''}`} onFocus={() => setFocus(n)} onClick={() => setFocus(n)}>
-                <div className="flow-wait">
-                  {it.emailId && !it.delayId ? <span className="faint small">Right away</span> : <>
-                    <span className="small">Wait</span>
-                    <input type="number" min={it.delayId ? 1 : 0} max={365} value={it.amount} onChange={(e) => setItem(n, { amount: Math.max(it.delayId ? 1 : 0, Math.min(365, Number(e.target.value) || 0)) })} />
-                    <select value={it.unit} onChange={(e) => setItem(n, { unit: e.target.value })}>{['minutes', 'hours', 'days'].map((u) => <option key={u}>{u}</option>)}</select>
-                    <span className="faint small">{it.amount ? 'then send' : '(0 sends right away)'}</span>
-                  </>}
-                  <span className="grow" />
-                  {!it.emailId && items.length > 1 && <button className="ghost sm" onClick={(e) => { e.stopPropagation(); setItems(items.filter((_, i) => i !== n)); setFocus(0) }}>Remove</button>}
-                </div>
-                {it.only && <span className="faint small">Only sent if {it.only} at that point.</span>}
-                <input className="flow-subject" value={it.subject} onChange={(e) => setItem(n, { subject: e.target.value })} placeholder={`Email ${n + 1} subject`} />
-                <label onClick={(e) => e.stopPropagation()}><BodyField value={it.text} onChange={(text) => setItem(n, { text })} brand={project} subject={it.subject} rows={6} /></label>
-              </li>
-            ))}
-          </ol>
-          <button className="ghost sm" onClick={() => { setItems([...items, { amount: 2, unit: 'days', subject: '', text: '' }]); setFocus(items.length) }}>Add another email</button>
+function People({ project, id }: { project: string; id: string }) {
+  const { data, error } = useApi<{ executions: Run[]; total: number }>(`${project}/workflows/${id}/executions?pageSize=50`)
+  return (
+    <>
+      <h2>People <span className="soft">{data ? fmtNum(data.total) : ''}</span></h2>
+      {error ? <p className="small bad">{error}</p> : !data ? <Loading /> : !data.executions.length ? <p className="small faint">Nobody has gone through it yet.</p> : (
+        <ul className="cv-people">
+          {data.executions.map((r) => (
+            <li key={r.id}><b>{r.contact?.email || 'Deleted contact'}</b><small className="faint">{r.status === 'COMPLETED' ? 'Finished' : r.status === 'WAITING' ? `Waiting at ${r.currentStep?.name || 'a step'}` : r.status.toLowerCase()}</small></li>
+          ))}
+        </ul>
+      )}
+    </>
+  )
+}
 
-          {msg.err && <p className="bad small">{msg.err}</p>}
-          {msg.ok && <p className="small ok">{msg.ok}</p>}
-          <div className="editor-actions">
-            {flow && <button className="ghost sm danger" onClick={remove} disabled={!!busy}>Delete</button>}
-            <span className="grow" />
-            <button className="pill" onClick={save} disabled={!!busy || !ready}>{busy === 'save' ? 'Saving…' : flow ? 'Save changes' : 'Save (stays off)'}</button>
-          </div>
-        </section>
-        <Preview title={f?.subject || `Email ${focus + 1}`} sub={<>{waitText(f)} · From {fromName} &lt;{fromEmail}&gt;</>} html={toHtml(f?.text || '', project, f?.subject)} />
+function StepPanel({ project, flow, step, tpl, no, brand, busy, onSaved, onRemove }: {
+  project: string; flow: Flow; step: Step; tpl?: Tpl; no?: number; brand?: Project; busy: boolean; onSaved: (t?: Tpl) => void; onRemove: () => void
+}) {
+  const c = step.config
+  const [name, setName] = useState(flow.name)
+  const [event, setEvent] = useState(flow.triggerConfig?.eventName || '')
+  const [subject, setSubject] = useState(tpl?.subject || '')
+  const [text, setText] = useState(tpl ? fromHtml(tpl.body || '') : '')
+  const [from, setFrom] = useState({ name: tpl?.fromName || '', email: tpl?.from || '' })
+  const [amount, setAmount] = useState(Number(c.amount || 1))
+  const [unit, setUnit] = useState(String(c.unit || 'days'))
+  const [field, setField] = useState(String(c.field || ''))
+  const [op, setOp] = useState(String(c.operator || 'equals'))
+  const [value, setValue] = useState(c.value === undefined ? '' : String(c.value))
+  const fields = useApi<{ fields: string[] }>(step.type === 'CONDITION' ? `${project}/workflows/fields?eventName=${encodeURIComponent(flow.triggerConfig?.eventName || '')}` : null).data?.fields || []
+  const [saving, setSaving] = useState(false)
+  const [err, setErr] = useState('')
+
+  const base = `${project}/workflows/${flow.id}`
+  const save = async () => {
+    setSaving(true); setErr('')
+    try {
+      if (step.type === 'TRIGGER') {
+        const moved = event !== flow.triggerConfig?.eventName
+        await post(base, { name: name.trim(), ...(moved ? { triggerConfig: { eventName: event } } : {}) }, 'PATCH')
+        if (moved) await post(`${base}/steps/${step.id}`, { config: { eventName: event }, name: `Trigger: ${event}` }, 'PATCH')
+        onSaved()
+      }
+      if (step.type === 'SEND_EMAIL' && tpl) {
+        const t = { subject: subject.trim(), body: toHtml(text, project, subject.trim()), from: from.email || tpl.from, fromName: from.name || brand?.name || '' }
+        await post(`${project}/templates/${tpl.id}`, t, 'PATCH')
+        onSaved({ ...tpl, ...t })
+      }
+      if (step.type === 'DELAY') {
+        const config = { amount, unit }
+        await post(`${base}/steps/${step.id}`, { config, name: waitText(config) }, 'PATCH'); onSaved()
+      }
+      if (step.type === 'CONDITION') {
+        const v = value === 'true' ? true : value === 'false' ? false : value
+        const config = { field, operator: op, ...(NO_VALUE.includes(op) ? {} : { value: v }) }
+        await post(`${base}/steps/${step.id}`, { config, name: `If ${condText(config)}`.slice(0, 100) }, 'PATCH'); onSaved()
+      }
+    } catch (e) { setErr((e as Error).message) } finally { setSaving(false) }
+  }
+
+  let body: ReactNode = null, ready = true
+  if (step.type === 'TRIGGER') {
+    ready = !!name.trim() && !!event
+    body = <><h2>Starts when</h2><div className="add-grid"><label className="wide"><span>Name</span><input value={name} onChange={(e) => setName(e.target.value)} /></label><EventPick project={project} value={event} onChange={setEvent} /></div></>
+  } else if (step.type === 'SEND_EMAIL') {
+    ready = !!subject.trim() && !!text.trim()
+    const fromEmail = from.email || tpl?.from || ''
+    body = !tpl ? <Loading /> : <>
+      <h2>Email {no}</h2>
+      <div className="add-grid">
+        <label className="wide"><span>Subject</span><input value={subject} onChange={(e) => setSubject(e.target.value)} /></label>
+        <label><span>From name</span><input value={from.name} onChange={(e) => setFrom({ ...from, name: e.target.value })} placeholder={brand?.name} /></label>
+        <label><span>From address</span><select value={fromEmail} onChange={(e) => setFrom({ ...from, email: e.target.value })}>{[...new Set([fromEmail, ...(brand?.mailboxes || [])])].filter(Boolean).map((m) => <option key={m}>{m}</option>)}</select></label>
+        <label className="wide"><BodyField value={text} onChange={setText} brand={project} subject={subject} rows={8} /></label>
+      </div>
+      <Preview title={subject || 'Untitled'} sub={<>From {from.name || brand?.name} &lt;{fromEmail}&gt;</>} html={toHtml(text, project, subject)} />
+    </>
+  } else if (step.type === 'DELAY') {
+    body = <><h2>Wait</h2><div className="cv-row">
+      <input type="number" min={1} max={365} value={amount} onChange={(e) => setAmount(Math.max(1, Math.min(365, Number(e.target.value) || 1)))} />
+      <select value={unit} onChange={(e) => setUnit(e.target.value)}>{['minutes', 'hours', 'days'].map((u) => <option key={u}>{u}</option>)}</select>
+      <span className="small faint">then carry on</span></div></>
+  } else if (step.type === 'CONDITION') {
+    ready = !!field && (NO_VALUE.includes(op) || value !== '')
+    body = <><h2>If they</h2><div className="add-grid">
+      <label className="wide"><span>Field</span><select value={field} onChange={(e) => setField(e.target.value)}>{[...new Set([field, ...fields])].filter(Boolean).map((f) => <option key={f} value={f}>{fieldName(f)}{f.startsWith('event.') ? ' (from the event)' : ''}</option>)}</select></label>
+      <label><span>Check</span><select value={op} onChange={(e) => setOp(e.target.value)}>{OPS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
+      {!NO_VALUE.includes(op) && <label><span>Value</span><input value={value} onChange={(e) => setValue(e.target.value)} placeholder="yes" /></label>}
+    </div><p className="small faint">People who match go down Yes, everyone else down No. Use true or false for yes/no fields like subscribed.</p></>
+  } else {
+    body = <><h2>{step.name}</h2><p className="small faint">OpenMail can't edit this kind of step yet. Change it in the Plunk dashboard.</p></>
+  }
+
+  const editable = ['TRIGGER', 'SEND_EMAIL', 'DELAY', 'CONDITION'].includes(step.type)
+  return (
+    <>
+      {body}
+      {err && <p className="bad small">{err}</p>}
+      <div className="editor-actions">
+        {step.type !== 'TRIGGER' && <button className="ghost sm danger" onClick={onRemove} disabled={busy || saving}>Remove step</button>}
+        <span className="grow" />
+        {editable && <button className="pill" onClick={save} disabled={busy || saving || !ready}>{saving ? 'Saving…' : 'Save'}</button>}
       </div>
     </>
   )

@@ -18,6 +18,10 @@ type Page = (typeof NAV)[number]['items'][number]['id'] | 'settings'
 export function Icon({ name }: { name: string }) {
   const d: Record<string, string> = {
     grid: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
+    mail: 'M4 6.5h16v11H4zM4.5 7l7.5 6 7.5-6',
+    clock: 'M12 20a8 8 0 1 0 0-16 8 8 0 0 0 0 16ZM12 8v4l2.5 2',
+    split: 'M12 20v-6M12 14 6.5 8.5M12 14l5.5-5.5M4 4h5v5M20 4h-5v5',
+    userplus: 'M9.5 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7ZM3 20c.6-3.4 3.2-5.5 6.5-5.5 1.6 0 3 .5 4.1 1.4M18 13v6M15 16h6',
     send: 'M3.5 11.2 20.5 3.5l-7.7 17-2.6-6.7-6.7-2.6ZM10.2 13.8l4.3-4.3',
     flow: 'M13.5 2.5 4.5 13.5h7l-1 8 9-11h-7l1-8Z',
     users: 'M16 19v-1.5a3.5 3.5 0 0 0-3.5-3.5h-5A3.5 3.5 0 0 0 4 17.5V19M10 10.5a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM20 19v-1.5a3.5 3.5 0 0 0-2.5-3.35M15.5 4.6a3 3 0 0 1 0 5.8',
