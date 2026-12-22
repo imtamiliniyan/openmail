@@ -4,7 +4,7 @@ import { useApi, fmtTime, type Project, post } from './api'
 type Addr = { name?: string | null; email: string }
 type Item = { id: string; threadId: string; mailbox: string; subject: string; from: Addr; to: Addr[]; receivedAt: string; unread: boolean; flagged: boolean; answered: boolean; preview: string; hasAttachment: boolean }
 type Attachment = { blobId: string; name: string; type: string; size: number }
-type Full = Item & { cc: Addr[]; text: string; html: string | null; attachments: Attachment[]; inline?: Record<string, { blobId: string; type: string; name: string }>; mine: boolean }
+type Full = Item & { cc: Addr[]; text: string; html: string | null; attachments: Attachment[]; inline?: Record<string, { blobId: string; type: string; name: string }>; mine: boolean; via?: { type: string; name: string | null } }
 type Counts = { address: string; folders: Record<string, { total: number; unread: number }> }[]
 type Folder = 'inbox' | 'drafts' | 'sent' | 'junk' | 'trash'
 
@@ -186,6 +186,9 @@ function Reader({ project, item, flagged, folder, rev, act, onReplied }: {
   act: (k: 'seen' | 'unseen' | 'flag' | 'unflag' | Folder) => void; onReplied: () => void
 }) {
   const { data, error } = useApi<Full[]>(`inbox/${project}/${item.mailbox}/${item.id}/thread`, rev)
+  // Campaign and automation emails this conversation answers. They take a second to find, so they join once they're here.
+  const sent = useApi<Full[]>(`inbox/${project}/${item.mailbox}/${item.id}/answered`).data
+  const all = data && [...(sent || []), ...data].sort((a, b) => a.receivedAt.localeCompare(b.receivedAt))
   // Settings, Images in emails: load them straight away, except in Junk.
   const [images, setImages] = useState(() => folder !== 'junk' && localStorage.getItem('remoteImages') === 'on')
   const [draft, setDraft] = useState('')
@@ -205,9 +208,11 @@ function Reader({ project, item, flagged, folder, rev, act, onReplied }: {
   const scroller = useRef<HTMLDivElement>(null)
   const last = useRef<HTMLElement>(null)
   const count = data?.length || 0
+  const shownCount = all?.length || 0
   const moved = useRef(false)
-  const settle = () => { if (!moved.current && count > 1 && last.current && scroller.current) scroller.current.scrollTop = last.current.offsetTop - 12 }
+  const settle = () => { if (!moved.current && shownCount > 1 && last.current && scroller.current) scroller.current.scrollTop = last.current.offsetTop - 12 }
   useEffect(() => { moved.current = false; settle() }, [count]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { settle() }, [shownCount]) // eslint-disable-line react-hooks/exhaustive-deps
   const canReply = folder === 'inbox' || folder === 'junk'
 
   const send = async () => {
@@ -243,7 +248,7 @@ function Reader({ project, item, flagged, folder, rev, act, onReplied }: {
 
       <div className="read-scroll" ref={scroller} onWheel={() => { moved.current = true }} onTouchMove={() => { moved.current = true }} onPointerDown={() => { moved.current = true }}>
         <header className="read-head">
-          <h1>{item.subject}{count > 1 && <span className="read-n">{count} emails</span>}</h1>
+          <h1>{item.subject}{shownCount > 1 && <span className="read-n">{shownCount} emails</span>}</h1>
           {data && (
             <div className="privacy">
               <span className="faint small"><I d={ICON.shield} />
@@ -255,8 +260,8 @@ function Reader({ project, item, flagged, folder, rev, act, onReplied }: {
             </div>
           )}
         </header>
-        {error && !data ? <div className="empty">{error}</div> : !data ? <div className="empty">Loading…</div>
-          : data.map((m, n) => <Message key={m.id} ref={n === count - 1 ? last : undefined} m={m} project={project} images={images} first={n === 0} start={n >= count - 2 || m.id === item.id} onSize={settle} />)}
+        {error && !all ? <div className="empty">{error}</div> : !all ? <div className="empty">Loading…</div>
+          : all.map((m, n) => <Message key={m.id} ref={n === shownCount - 1 ? last : undefined} m={m} project={project} images={images || !!m.via} first={n === 0} start={n >= shownCount - 2 || m.id === item.id} onSize={settle} />)}
       </div>
 
       {canReply && (
@@ -299,18 +304,21 @@ function Reader({ project, item, flagged, folder, rev, act, onReplied }: {
 const QUOTED = /\n\s*(?:On [^\n]+(?:\n[^\n>]+)?wrote:\s*\n)?(?:>[^\n]*(?:\n|$)\s*)+$/
 const hasQuote = (m: Full) => (m.html ? /<blockquote[^>]*type=["']?cite|class=["'][^"']*gmail_quote/i.test(m.html) : QUOTED.test(m.text))
 
+const VIA: Record<string, string> = { CAMPAIGN: 'Campaign', WORKFLOW: 'Automation' }
+
 // One email of the conversation. Older ones start folded to a line, and text quoted from earlier emails stays hidden until asked,
 // except in the first email, where the quote may be the only copy of what they're answering.
 function Message({ m, project, images, first, start, onSize, ref }: { m: Full; project: string; images: boolean; first: boolean; start: boolean; onSize: () => void; ref?: React.Ref<HTMLElement> }) {
   const [open, setOpen] = useState(start)
-  const [quote, setQuote] = useState(first)
+  const [picked, setQuote] = useState<boolean>()
+  const quote = picked ?? first
   const when = new Date(m.receivedAt).toLocaleString('en-US', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' })
   return (
     <article ref={ref} className={`tm${m.mine ? ' mine' : ''}${open ? '' : ' shut'}`} aria-label={`${m.mine ? 'You' : who(m.from)}, ${when}`}>
       <button type="button" className="sender" onClick={() => setOpen(!open)} aria-expanded={open}>
         <Av a={m.from} />
         <span className="sender-main">
-          <span><b>{m.mine ? 'You' : who(m.from)}</b> {open && <span className="faint">&lt;{m.from.email}&gt;</span>}</span>
+          <span><b>{m.mine ? 'You' : who(m.from)}</b> {m.via && <span className="chip">{VIA[m.via.type] || 'App email'}{m.via.name ? `: ${m.via.name}` : ''}</span>} {open && <span className="faint">&lt;{m.from.email}&gt;</span>}</span>
           <span className="faint small">{open ? `To ${(m.to.length ? m.to : [{ email: m.mailbox }]).map(who).join(', ')}${m.cc.length ? `, cc ${m.cc.map(who).join(', ')}` : ''}` : m.preview}</span>
         </span>
         <time className="faint small">{when}</time>

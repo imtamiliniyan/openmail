@@ -194,8 +194,8 @@ createServer(async (req, res) => {
   }
 
   // Inbox: /api/inbox/:project[?folder=], /api/inbox/:project/folders,
-  // /api/inbox/:project/:address/:id[/thread|/flags|/move|/reply], /api/inbox/:project/:address/blob/:blobId?name=&type=
-  const ib = url.pathname.match(/^\/api\/inbox\/([a-z0-9-]+)(?:\/(folders)|\/([^/]+@[^/]+)\/(?:blob\/([A-Za-z0-9_-]+)|([A-Za-z0-9_-]+)(?:\/(thread|flags|move|reply))?))?$/)
+  // /api/inbox/:project/:address/:id[/thread|/answered|/flags|/move|/reply], /api/inbox/:project/:address/blob/:blobId?name=&type=
+  const ib = url.pathname.match(/^\/api\/inbox\/([a-z0-9-]+)(?:\/(folders)|\/([^/]+@[^/]+)\/(?:blob\/([A-Za-z0-9_-]+)|([A-Za-z0-9_-]+)(?:\/(thread|answered|flags|move|reply))?))?$/)
   if (ib) {
     const [, pid, foldersPath, address, blobId, id, action] = ib
     const project = projects.find((p) => p.id === pid)
@@ -222,6 +222,7 @@ createServer(async (req, res) => {
         }
         if (!action) return send(res, 200, await inbox.read(address, id))
         if (action === 'thread') return send(res, 200, await inbox.thread(address, id))
+        if (action === 'answered') return send(res, 200, await domains.answered(project, address, await inbox.outsideRefs(address, id)))
       }
       if (req.method === 'POST' && action) {
         const body = JSON.parse((await readBody(req, action === 'reply' ? 30e6 : 1e6)) || '{}')
