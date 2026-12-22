@@ -265,7 +265,6 @@ h3 { margin: 22px 0 6px; color: var(--faint); font-size: 12px; font-weight: 500;
 .msg:hover { background: color-mix(in srgb, var(--grey) 60%, transparent); }
 .msg.on { background: var(--grey); }
 .av { flex: none; width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: var(--grey); color: var(--sub); font-size: 11.5px; font-weight: 600; letter-spacing: .02em; }
-.av.lg { width: 40px; height: 40px; font-size: 13px; background: var(--ink); color: var(--page); }
 .msg.on .av { background: var(--card); }
 .msg-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .msg-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
@@ -290,9 +289,26 @@ h3 { margin: 22px 0 6px; color: var(--faint); font-size: 12px; font-weight: 500;
 .read-scroll { flex: 1; min-height: 0; overflow: auto; }
 .read-head { padding: 22px 26px 0; }
 .read-head h1 { font-size: 24px; font-weight: 500; letter-spacing: -0.03em; line-height: 1.2; }
-.sender { display: flex; align-items: center; gap: 12px; margin-top: 16px; }
+.read-n { margin-left: 10px; color: var(--faint); font-size: 13px; font-weight: 400; letter-spacing: 0; white-space: nowrap; }
+.read-scroll { position: relative; padding-bottom: 16px; }
+.tm { margin: 12px 16px 0; border-radius: 14px; box-shadow: inset 0 0 0 1px var(--line); overflow: hidden; }
+.tm.mine { background: var(--grey); box-shadow: none; }
+.tm iframe { display: block; width: 100%; border: 0; background: #fff; }
+.tm:not(.mine) iframe { width: calc(100% - 2px); margin: 0 1px 1px; border-radius: 0 0 13px 13px; }
+.tm.mine iframe { width: calc(100% - 24px); margin: 0 12px 12px; border-radius: 10px; }
+.tm .plain { padding: 2px 16px 16px 60px; }
+.tm .atts { padding: 0 16px 14px 60px; }
+.tm.mine .att, .tm.mine .av { background: var(--card); }
+.tm.shut .sender-main > .small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sender { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 16px; text-align: left; }
+.sender:focus-visible { outline-offset: -2px; border-radius: 14px; }
+.quote-btn { display: block; margin: -6px 16px 14px 60px; color: var(--sub); font-size: 12.5px; text-decoration: underline; text-underline-offset: 3px; }
+.tm iframe + .quote-btn { margin-top: 12px; }
+.quote-btn:hover { color: var(--ink); }
+.msg-n { min-width: 17px; padding: 0 5px; border-radius: 6px; background: var(--grey); color: var(--sub); font-size: 11px; line-height: 17px; text-align: center; }
+.msg.on .msg-n { background: var(--card); }
 .sender-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.sender-main > b { font-weight: 600; }
+.sender-main b { font-weight: 600; }
 .sender time { flex: none; align-self: flex-start; }
 .privacy { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 16px; padding: 10px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
 .privacy > span { flex: 1; min-width: 0; display: flex; align-items: flex-start; gap: 8px; line-height: 1.45; }
@@ -307,7 +323,6 @@ h3 { margin: 22px 0 6px; color: var(--faint); font-size: 12px; font-weight: 500;
 .att b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .att small { color: var(--sub); font-size: 12px; }
 .att:hover { box-shadow: 0 0 0 1px var(--line); }
-.read-body iframe { display: block; width: 100%; border: 0; margin-top: 14px; background: #fff; }
 .plain { padding: 18px 26px; white-space: pre-wrap; word-wrap: break-word; font: inherit; }
 .reply { padding: 10px 14px 12px; border-top: 1px solid var(--line); }
 .quick { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
@@ -974,3 +989,10 @@ a.ghost { display: inline-flex; align-items: center; }
   .needs a { height: auto; min-height: 44px; padding: 6px 12px 6px 6px; }
 }
 .needs.quiet { flex-wrap: nowrap; } .needs.quiet .act-ico { flex: none; }
+@media (max-width: 640px) {
+  .tm { margin-inline: 10px; }
+  .tm .plain, .tm .atts { padding-left: 16px; }
+  .tm .sender { flex-wrap: wrap; }
+  .tm .sender time { order: 3; width: 100%; padding-left: 44px; margin-top: -8px; }
+  .quote-btn { margin-left: 16px; }
+}

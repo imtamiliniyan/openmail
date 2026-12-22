@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 import { useApi, fmtTime, type Project, post } from './api'
 
 type Addr = { name?: string | null; email: string }
-type Item = { id: string; mailbox: string; subject: string; from: Addr; to: Addr[]; receivedAt: string; unread: boolean; flagged: boolean; answered: boolean; preview: string; hasAttachment: boolean }
+type Item = { id: string; threadId: string; mailbox: string; subject: string; from: Addr; to: Addr[]; receivedAt: string; unread: boolean; flagged: boolean; answered: boolean; preview: string; hasAttachment: boolean }
 type Attachment = { blobId: string; name: string; type: string; size: number }
-type Full = Item & { cc: Addr[]; text: string; html: string | null; attachments: Attachment[]; inline?: Record<string, { blobId: string; type: string; name: string }> }
+type Full = Item & { cc: Addr[]; text: string; html: string | null; attachments: Attachment[]; inline?: Record<string, { blobId: string; type: string; name: string }>; mine: boolean }
 type Counts = { address: string; folders: Record<string, { total: number; unread: number }> }[]
 type Folder = 'inbox' | 'drafts' | 'sent' | 'junk' | 'trash'
 
@@ -36,10 +36,10 @@ const QUICK = ['Thanks, I got it. I will look into this today.', 'Let me check a
 const who = (a: Addr) => a.name || a.email
 const initials = (a: Addr) => who(a).replace(/[^\p{L}\s]/gu, '').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?'
 // Initials until the server finds a photo or logo for the sender; a miss keeps the initials.
-function Av({ a, lg }: { a: Addr; lg?: boolean }) {
+function Av({ a }: { a: Addr }) {
   const [ok, setOk] = useState(false)
   return (
-    <span className={`av${lg ? ' lg' : ''}${ok ? ' pic' : ''}`} aria-hidden>
+    <span className={`av${ok ? ' pic' : ''}`} aria-hidden>
       {initials(a)}
       {a?.email && <img src={`/api/avatar?email=${encodeURIComponent(a.email)}`} alt="" loading="lazy" onLoad={() => setOk(true)} onError={(e) => { e.currentTarget.remove() }} style={ok ? undefined : { opacity: 0 }} />}
     </span>
@@ -66,6 +66,9 @@ export function Inbox({ project }: { project: Project }) {
   const inBox = (i: Item) => box === 'all' || i.mailbox === box
   const shown = items.filter((i) => inBox(i) && (!unreadOnly || i.unread || i.id === openId))
   const open = items.find((i) => i.id === openId)
+  // One row per conversation: the newest email stands for it, and actions apply to all of its emails in this folder.
+  const thread = (i: Item) => items.filter((x) => x.threadId === i.threadId && x.mailbox === i.mailbox)
+  const rows = shown.filter((i, n) => shown.findIndex((x) => x.threadId === i.threadId && x.mailbox === i.mailbox) === n)
   const count = (f: Folder, kind: 'unread' | 'total') =>
     (counts.data || []).filter((c) => box === 'all' || c.address === box).reduce((n, c) => n + (c.folders[f]?.[kind] || 0), 0)
   const boxUnread = (b: string) => (counts.data || []).filter((c) => b === 'all' || c.address === b).reduce((n, c) => n + (c.folders.inbox?.unread || 0), 0)
@@ -74,14 +77,17 @@ export function Inbox({ project }: { project: Project }) {
   const flash = (t: string) => { setNote(t); setTimeout(() => setNote(''), 2500) }
 
   const act = async (i: Item, kind: 'seen' | 'unseen' | 'flag' | 'unflag' | Folder) => {
-    const path = `inbox/${project.id}/${i.mailbox}/${i.id}`
+    const all = thread(i)
+    const each = (action: string, body: object, of = all) => Promise.all(of.map((x) => post(`inbox/${project.id}/${x.mailbox}/${x.id}/${action}`, body)))
     try {
-      if (kind === 'seen' || kind === 'unseen') { patch(i.id, { unread: kind === 'unseen' }); await post(`${path}/flags`, { seen: kind === 'seen' }) }
-      else if (kind === 'flag' || kind === 'unflag') { patch(i.id, { flagged: kind === 'flag' }); await post(`${path}/flags`, { flagged: kind === 'flag' }) }
+      if (kind === 'seen') { const of = all.filter((x) => x.unread); of.forEach((x) => patch(x.id, { unread: false })); await each('flags', { seen: true }, of) }
+      else if (kind === 'unseen') { patch(i.id, { unread: true }); await each('flags', { seen: false }, [i]) }
+      else if (kind === 'flag') { patch(i.id, { flagged: true }); await each('flags', { flagged: true }, [i]) }
+      else if (kind === 'unflag') { const of = all.filter((x) => x.flagged); of.forEach((x) => patch(x.id, { flagged: false })); await each('flags', { flagged: false }, of) }
       else {
         if (kind === 'junk' && !confirm(`Move "${i.subject || 'this email'}" from ${i.from?.name || i.from?.email || 'this sender'} to Junk?`)) return
-        await post(`${path}/move`, { folder: kind })
-        setItems((xs) => xs.filter((x) => x.id !== i.id))
+        await each('move', { folder: kind })
+        setItems((xs) => xs.filter((x) => !all.some((y) => y.id === x.id)))
         setOpenId(null)
         flash(`Moved to ${FOLDERS.find((f) => f.id === kind)?.label}`)
       }
@@ -94,7 +100,7 @@ export function Inbox({ project }: { project: Project }) {
 
   const openItem = (i: Item) => {
     setOpenId(i.id)
-    if (i.unread) act(i, 'seen')
+    if (thread(i).some((x) => x.unread)) act(i, 'seen')
   }
 
   const f = FOLDERS.find((x) => x.id === folder)!
@@ -137,16 +143,17 @@ export function Inbox({ project }: { project: Project }) {
           </div>
         </header>
         <div className="msgs-list">
-          {list.error ? <div className="empty">{list.error}</div> : !list.data ? <div className="empty">Loading…</div> : !shown.length ? <div className="empty">Nothing in {f.label}.</div> : shown.map((i) => (
-            <button key={i.id} className={`msg ${i.id === openId ? 'on' : ''} ${i.unread ? 'new' : ''}`} onClick={() => openItem(i)}>
-              {i.unread && <i className="unread-dot" aria-label="Unread" />}
+          {list.error ? <div className="empty">{list.error}</div> : !list.data ? <div className="empty">Loading…</div> : !rows.length ? <div className="empty">Nothing in {f.label}.</div> : rows.map((i) => { const all = thread(i), fresh = all.some((x) => x.unread); return (
+            <button key={i.id} className={`msg ${all.some((x) => x.id === openId) ? 'on' : ''} ${fresh ? 'new' : ''}`} onClick={() => openItem(i)}>
+              {fresh && <i className="unread-dot" aria-label="Unread" />}
               <Av a={folder === 'sent' || folder === 'drafts' ? i.to[0] || i.from : i.from} />
               <span className="msg-main">
                 <span className="msg-top">
                   <b>{folder === 'sent' || folder === 'drafts' ? `To ${i.to.map(who).join(', ')}` : who(i.from)}</b>
                   <span className="msg-icons">
                     {i.hasAttachment && <I d={ICON.clip} title="Has attachment" />}
-                    {i.flagged && <I d={ICON.flag} title="Flagged" />}
+                    {all.length > 1 && <span className="msg-n" title={`${all.length} emails in this conversation`}>{all.length}</span>}
+                    {all.some((x) => x.flagged) && <I d={ICON.flag} title="Flagged" />}
                     <time>{fmtTime(i.receivedAt)}</time>
                   </span>
                 </span>
@@ -160,13 +167,13 @@ export function Inbox({ project }: { project: Project }) {
                 )}
               </span>
             </button>
-          ))}
+          ) })}
         </div>
       </section>
 
       <section className="card flush reader">
         {open
-          ? <Reader key={open.id} project={project.id} item={open} folder={folder} act={(k) => act(open, k)} onReplied={() => patch(open.id, { answered: true })} />
+          ? <Reader key={`${open.mailbox}/${open.threadId}`} project={project.id} item={thread(open)[0]} flagged={thread(open).some((x) => x.flagged)} folder={folder} rev={tick} act={(k) => act(thread(open)[0], k)} onReplied={() => { patch(thread(open)[0].id, { answered: true }); setTick((t) => t + 1) }} />
           : <div className="empty reader-empty">{note || 'Pick an email to read it.'}</div>}
         {open && note && <div className="toast" role="status">{note}</div>}
       </section>
@@ -174,11 +181,11 @@ export function Inbox({ project }: { project: Project }) {
   )
 }
 
-function Reader({ project, item, folder, act, onReplied }: {
-  project: string; item: Item; folder: Folder
+function Reader({ project, item, flagged, folder, rev, act, onReplied }: {
+  project: string; item: Item; flagged: boolean; folder: Folder; rev: number
   act: (k: 'seen' | 'unseen' | 'flag' | 'unflag' | Folder) => void; onReplied: () => void
 }) {
-  const { data, error } = useApi<Full>(`inbox/${project}/${item.mailbox}/${item.id}`)
+  const { data, error } = useApi<Full[]>(`inbox/${project}/${item.mailbox}/${item.id}/thread`, rev)
   // Settings, Images in emails: load them straight away, except in Junk.
   const [images, setImages] = useState(() => folder !== 'junk' && localStorage.getItem('remoteImages') === 'on')
   const [draft, setDraft] = useState('')
@@ -193,7 +200,14 @@ function Reader({ project, item, folder, act, onReplied }: {
     if (next.reduce((n, f) => n + f.size, 0) > MAX_ATTACH) return setState({ error: 'Attachments can add up to 20 MB.' })
     setFiles(next); setState({})
   }
-  const blocked = data?.html ? remoteImages(data.html) : 0
+  const blocked = (data || []).reduce((n, m) => n + (m.html ? remoteImages(m.html) : 0), 0)
+  // Emails take a moment to reach their full height, so stay at the newest one until the person scrolls.
+  const scroller = useRef<HTMLDivElement>(null)
+  const last = useRef<HTMLElement>(null)
+  const count = data?.length || 0
+  const moved = useRef(false)
+  const settle = () => { if (!moved.current && count > 1 && last.current && scroller.current) scroller.current.scrollTop = last.current.offsetTop - 12 }
+  useEffect(() => { moved.current = false; settle() }, [count]) // eslint-disable-line react-hooks/exhaustive-deps
   const canReply = folder === 'inbox' || folder === 'junk'
 
   const send = async () => {
@@ -214,7 +228,7 @@ function Reader({ project, item, folder, act, onReplied }: {
         {canReply && <button className="icon-btn" onClick={() => box.current?.focus()} title="Reply" aria-label="Reply"><I d={ICON.reply} /></button>}
         <span className="tool-group">
           <button className="icon-btn" onClick={() => act('unseen')} title="Mark as unread" aria-label="Mark as unread"><I d={ICON.unread} /></button>
-          <button className={`icon-btn ${item.flagged ? 'on' : ''}`} onClick={() => act(item.flagged ? 'unflag' : 'flag')} title={item.flagged ? 'Remove flag' : 'Flag'} aria-label={item.flagged ? 'Remove flag' : 'Flag'} aria-pressed={item.flagged}><I d={ICON.flag} /></button>
+          <button className={`icon-btn ${flagged ? 'on' : ''}`} onClick={() => act(flagged ? 'unflag' : 'flag')} title={flagged ? 'Remove flag' : 'Flag'} aria-label={flagged ? 'Remove flag' : 'Flag'} aria-pressed={flagged}><I d={ICON.flag} /></button>
         </span>
         <span className="tool-group">
           {folder === 'junk' || folder === 'trash'
@@ -227,45 +241,22 @@ function Reader({ project, item, folder, act, onReplied }: {
         <span className="tool-note faint small">{item.mailbox}</span>
       </div>
 
-      <div className="read-scroll">
+      <div className="read-scroll" ref={scroller} onWheel={() => { moved.current = true }} onTouchMove={() => { moved.current = true }} onPointerDown={() => { moved.current = true }}>
         <header className="read-head">
-          <h1>{item.subject}</h1>
-          <div className="sender">
-            <Av a={item.from} lg />
-            <div className="sender-main">
-              <b>{who(item.from)}</b> <span className="faint">&lt;{item.from.email}&gt;</span>
-              <span className="faint small">To {(data?.to.length ? data.to : [{ email: item.mailbox }]).map(who).join(', ')}{data?.cc.length ? `, cc ${data.cc.map(who).join(', ')}` : ''}</span>
-            </div>
-            <time className="faint small">{new Date(item.receivedAt).toLocaleString('en-US', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' })}</time>
-          </div>
+          <h1>{item.subject}{count > 1 && <span className="read-n">{count} emails</span>}</h1>
           {data && (
             <div className="privacy">
               <span className="faint small"><I d={ICON.shield} />
-                {!data.html || !blocked ? 'No remote images, nothing can tell the sender you opened this'
+                {!blocked ? 'No remote images, nothing can tell the sender you opened this'
                   : images ? `Showing ${blocked} remote ${blocked === 1 ? 'image' : 'images'}`
                   : `${blocked} remote ${blocked === 1 ? 'image' : 'images'} blocked, so the sender can't see you opened this`}
               </span>
               {!!blocked && !images && <button className="ghost sm" onClick={() => setImages(true)}>Show images</button>}
             </div>
           )}
-          {!!data?.attachments.length && (
-            <div className="atts">
-              <span className="faint small">{data.attachments.length} {data.attachments.length === 1 ? 'attachment' : 'attachments'}</span>
-              <div className="att-list">
-                {data.attachments.map((a) => (
-                  <a key={a.blobId} className="att" href={`/api/inbox/${project}/${item.mailbox}/blob/${a.blobId}?${new URLSearchParams({ name: a.name, type: a.type })}`} download={a.name}>
-                    <I d={ICON.clip} /><span><b>{a.name}</b><small>{size(a.size)}</small></span><I d={ICON.down} />
-                  </a>
-                ))}
-              </div>
-            </div>
-          )}
         </header>
-        <div className="read-body">
-          {error ? <div className="empty">{error}</div> : !data ? <div className="empty">Loading…</div>
-            : data.html ? <Html html={withInline(data.html, data.inline, `/api/inbox/${project}/${item.mailbox}/blob`)} images={images} />
-            : <pre className="plain">{data.text}</pre>}
-        </div>
+        {error && !data ? <div className="empty">{error}</div> : !data ? <div className="empty">Loading…</div>
+          : data.map((m, n) => <Message key={m.id} ref={n === count - 1 ? last : undefined} m={m} project={project} images={images} first={n === 0} start={n >= count - 2 || m.id === item.id} onSize={settle} />)}
       </div>
 
       {canReply && (
@@ -304,6 +295,47 @@ function Reader({ project, item, folder, act, onReplied }: {
   )
 }
 
+// Splits a plain-text reply from the older email quoted under it.
+const QUOTED = /\n\s*(?:On [^\n]+(?:\n[^\n>]+)?wrote:\s*\n)?(?:>[^\n]*(?:\n|$)\s*)+$/
+const hasQuote = (m: Full) => (m.html ? /<blockquote[^>]*type=["']?cite|class=["'][^"']*gmail_quote/i.test(m.html) : QUOTED.test(m.text))
+
+// One email of the conversation. Older ones start folded to a line, and text quoted from earlier emails stays hidden until asked,
+// except in the first email, where the quote may be the only copy of what they're answering.
+function Message({ m, project, images, first, start, onSize, ref }: { m: Full; project: string; images: boolean; first: boolean; start: boolean; onSize: () => void; ref?: React.Ref<HTMLElement> }) {
+  const [open, setOpen] = useState(start)
+  const [quote, setQuote] = useState(first)
+  const when = new Date(m.receivedAt).toLocaleString('en-US', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' })
+  return (
+    <article ref={ref} className={`tm${m.mine ? ' mine' : ''}${open ? '' : ' shut'}`} aria-label={`${m.mine ? 'You' : who(m.from)}, ${when}`}>
+      <button type="button" className="sender" onClick={() => setOpen(!open)} aria-expanded={open}>
+        <Av a={m.from} />
+        <span className="sender-main">
+          <span><b>{m.mine ? 'You' : who(m.from)}</b> {open && <span className="faint">&lt;{m.from.email}&gt;</span>}</span>
+          <span className="faint small">{open ? `To ${(m.to.length ? m.to : [{ email: m.mailbox }]).map(who).join(', ')}${m.cc.length ? `, cc ${m.cc.map(who).join(', ')}` : ''}` : m.preview}</span>
+        </span>
+        <time className="faint small">{when}</time>
+      </button>
+      {open && <>
+        {m.html ? <Html html={withInline(m.html, m.inline, `/api/inbox/${project}/${m.mailbox}/blob`)} images={images} quote={quote} onSize={onSize} />
+          : <pre className="plain">{quote ? m.text.trim() : m.text.replace(QUOTED, '').trim()}</pre>}
+        {!first && hasQuote(m) && <button type="button" className="quote-btn" onClick={() => setQuote(!quote)} aria-expanded={quote}>{quote ? 'Hide quoted text' : 'Show quoted text'}</button>}
+        {!!m.attachments.length && (
+          <div className="atts">
+            <span className="faint small">{m.attachments.length} {m.attachments.length === 1 ? 'attachment' : 'attachments'}</span>
+            <div className="att-list">
+              {m.attachments.map((a) => (
+                <a key={a.blobId} className="att" href={`/api/inbox/${project}/${m.mailbox}/blob/${a.blobId}?${new URLSearchParams({ name: a.name, type: a.type })}`} download={a.name}>
+                  <I d={ICON.clip} /><span><b>{a.name}</b><small>{size(a.size)}</small></span><I d={ICON.down} />
+                </a>
+              ))}
+            </div>
+          </div>
+        )}
+      </>}
+    </article>
+  )
+}
+
 // Email HTML in a locked-down frame: no scripts, and no remote images (tracking pixels) until asked.
 // The frame grows to its content so the whole reader scrolls as one page. allow-same-origin is only
 // there to measure that height: without allow-scripts and with the CSP above, nothing in it can run.
@@ -322,16 +354,27 @@ const encode = (f: File) => new Promise<{ name: string; type: string; data: stri
   r.readAsDataURL(f)
 })
 
-function Html({ html, images }: { html: string; images: boolean }) {
+function Html({ html, images, quote, onSize }: { html: string; images: boolean; quote: boolean; onSize: () => void }) {
   const ref = useRef<HTMLIFrameElement>(null)
-  const [h, setH] = useState(400)
+  const [h, setH] = useState(60)
+  const fit = () => {
+    // Shrink first: a page never reports itself shorter than its frame.
+    const f = ref.current, b = f?.contentDocument?.documentElement
+    if (!f || !b) return
+    f.style.height = '0'
+    const n = b.scrollHeight + 8
+    f.style.height = `${n}px`
+    setH(n); onSize()
+  }
+  // Lines wrap differently at another width.
+  useEffect(() => { addEventListener('resize', fit); return () => removeEventListener('resize', fit) })
   const csp = `default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data: ${location.origin}${images ? ' https: http:' : ''}`
-  const doc = `<!doctype html><meta http-equiv="Content-Security-Policy" content="${csp}"><base target="_blank"><style>html,body{margin:0}body{padding:20px 24px;font:14px/1.55 -apple-system,sans-serif;color:#1d1d1f;word-wrap:break-word}img{max-width:100%;height:auto}</style>${html}`
+  const doc = `<!doctype html><meta http-equiv="Content-Security-Policy" content="${csp}"><base target="_blank"><style>html,body{margin:0}body{padding:12px 20px 16px;font:14px/1.55 -apple-system,sans-serif;color:#1d1d1f;word-wrap:break-word}img{max-width:100%;height:auto}${quote ? '' : 'blockquote[type=cite],.gmail_quote,.gmail_quote_container{display:none!important}'}</style>${html}`
   return (
     <iframe
       ref={ref} title="Email" style={{ height: h }}
       sandbox="allow-popups allow-popups-to-escape-sandbox allow-same-origin" srcDoc={doc}
-      onLoad={() => { const b = ref.current?.contentDocument?.documentElement; if (b) setH(b.scrollHeight + 8) }}
+      onLoad={fit}
     />
   )
 }
