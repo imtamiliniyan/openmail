@@ -10,6 +10,8 @@
   <img src="https://img.shields.io/badge/MCP-server-black" alt="MCP server">
 </p>
 
+<p align="center"><img src="docs/overview.png" alt="Overview: contacts, emails sent, open rate, what needs you first, the last campaign, running automations and recent activity"></p>
+
 OpenMail is the dashboard on top of two open-source mail servers: **Plunk** sends email, keeps contacts, runs campaigns and automations and tracks opens and clicks, and **Stalwart** holds the mailboxes so replies land in OpenMail's inbox. **Amazon SES** delivers everything, at about $0.10 per 1,000 emails. Nobody using OpenMail needs to open Plunk or Stalwart.
 
 ## Features
@@ -26,6 +28,22 @@ OpenMail is the dashboard on top of two open-source mail servers: **Plunk** send
 - **AI agents.** An MCP server lets Claude, Cursor or any MCP client draft campaigns and automations and read the mailboxes you allow. Sending, scheduling and turning automations on stay with you.
 - **Sign-in.** A hosted copy asks for a password and keeps each device signed in for 30 days. An address that gets the password wrong 8 times is locked out for 15 minutes.
 - **Light, dark and seven colour themes.**
+
+## Screenshots
+
+The brands, people and numbers here are made up.
+
+**Automations.** Every step shows its own numbers, and clicking one opens it for editing.
+
+![A welcome series on the canvas: an email, a three day wait, then a condition that splits people into Yes and No](docs/automations.png)
+
+**Inbox.** The whole conversation, with your replies in place.
+
+![A conversation of three emails between a customer and the brand, with the reply box below](docs/inbox.png)
+
+**Analytics, in the dark theme.**
+
+![Emails sent per day over 30 days, compared with the 30 days before](docs/analytics.png)
 
 ## What you need
 

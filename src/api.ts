@@ -28,7 +28,8 @@ export const post = <T = unknown>(path: string, body: object = {}, method = 'POS
     })
 
 export const pct = (n: number, d: number) => (d ? (n / d) * 100 : 0)
-export const fmtPct = (v: number) => `${v >= 10 || v === 0 ? Math.round(v) : v.toFixed(1)}%`
+// Just under 100 keeps a decimal, so a few bounces never read as 100% delivered.
+export const fmtPct = (v: number) => `${v > 99 && v < 100 ? Math.min(v, 99.9).toFixed(1) : v >= 10 || v === 0 ? Math.round(v) : v.toFixed(1)}%`
 export const fmtNum = (n: number) => n.toLocaleString('en-US')
 export const fmtDate = (iso?: string | null) =>
   iso ? new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : ''
