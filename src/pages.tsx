@@ -94,7 +94,7 @@ export function Overview({ project }: { project: Project }) {
             <div><h2>Recent activity</h2><p className="faint small">What's happening across {project.name}</p></div>
             <a className="ghost sm" href="#activity">View all</a>
           </div>
-          {act.error ? <Failed error={act.error} /> : !act.data ? <Loading /> : !act.data.data.length ? <div className="empty">Nothing yet. Sends, opens and clicks show up here.</div> : <Grouped items={act.data.data} />}
+          {act.error ? <Failed error={act.error} /> : !act.data ? <Loading /> : !act.data.data.length ? <div className="empty">Nothing yet. Sends, opens and clicks show up here.</div> : <Grouped items={act.data.data} camps={setup.camps} />}
         </section>
       </div>
       {!setup.show && <SetupDock setup={setup} />}
@@ -187,11 +187,21 @@ function RunRow({ project, flow }: { project: string; flow: Flow }) {
 }
 
 // Same email and same action collapse into one row: "Opened by 3 people". Who it was stays one click away.
-function Grouped({ items }: { items: Act[] }) {
+// The feed only holds the latest events, so a campaign row takes its number from the campaign, or shows none if we don't have it.
+const TOTAL: Record<string, 'sentCount' | 'deliveredCount' | 'openedCount' | 'clickedCount' | 'bouncedCount' | 'complainedCount'> = {
+  'email.sent': 'sentCount', 'email.delivered': 'deliveredCount', 'email.opened': 'openedCount',
+  'email.clicked': 'clickedCount', 'email.bounced': 'bouncedCount', 'email.complaint': 'complainedCount',
+}
+function Grouped({ items, camps }: { items: Act[]; camps?: Campaign[] }) {
+  const total = ({ first: a, people }: { first: Act; people: string[] }) => {
+    if (!a.metadata?.campaignId || !TOTAL[a.type]) return people.length
+    const c = camps?.find((x) => x.id === a.metadata!.campaignId)
+    return c ? Math.max(c[TOTAL[a.type]], people.length) : 0
+  }
   const groups: { key: string; first: Act; people: string[]; at: string }[] = []
   const byKey = new Map<string, (typeof groups)[number]>()
   for (const a of items) {
-    const key = `${a.type}|${actTitle(a)}`
+    const key = `${a.type}|${a.metadata?.campaignId || actTitle(a)}`
     const g = byKey.get(key)
     if (g) { if (a.contactEmail && !g.people.includes(a.contactEmail)) g.people.push(a.contactEmail) }
     else { const n = { key, first: a, people: a.contactEmail ? [a.contactEmail] : [], at: a.timestamp }; byKey.set(key, n); groups.push(n) }
@@ -203,10 +213,10 @@ function Grouped({ items }: { items: Act[] }) {
           <details>
             <summary>
               <ActIcon type={g.first.type} />
-              <span className="act-text"><span className="act-title"><b>{actTitle(g.first)}</b></span><span className="act-sub"><span>{kind(g.first.type)[0]}{g.people.length ? ` ${/^email\.(sent|delivered|bounced)|scheduled/.test(g.first.type) ? 'to' : 'by'} ${plural(g.people.length, 'person', 'people')}` : ''}</span></span></span>
+              <span className="act-text"><span className="act-title"><b>{actTitle(g.first)}</b></span><span className="act-sub"><span>{kind(g.first.type)[0]}{total(g) ? ` ${/^email\.(sent|delivered|bounced)|scheduled/.test(g.first.type) ? 'to' : 'by'} ${plural(total(g), 'person', 'people')}` : ''}</span></span></span>
               <time>{ago(g.at)}</time>
             </summary>
-            {g.people.length > 0 && <ul className="who">{g.people.map((e) => <li key={e}>{e}</li>)}</ul>}
+            {g.people.length > 0 && <ul className="who">{g.people.map((e) => <li key={e}>{e}</li>)}{total(g) > g.people.length && <li className="faint">Only the latest {fmtNum(g.people.length)} are listed here.</li>}</ul>}
           </details>
         </li>
       ))}
