@@ -64,7 +64,10 @@ export function Inbox({ project }: { project: Project }) {
 
   const boxes = project.mailboxes || []
   const inBox = (i: Item) => box === 'all' || i.mailbox === box
-  const shown = items.filter((i) => inBox(i) && (!unreadOnly || i.unread || i.id === openId))
+  // Sent and drafts are never unread, so the Unread filter doesn't apply there: it would hide everything.
+  const canFilter = folder !== 'sent' && folder !== 'drafts'
+  const filtered = unreadOnly && canFilter
+  const shown = items.filter((i) => inBox(i) && (!filtered || i.unread || i.id === openId))
   const open = items.find((i) => i.id === openId)
   // One row per conversation: the newest email stands for it, and actions apply to all of its emails in this folder.
   const thread = (i: Item) => items.filter((x) => x.threadId === i.threadId && x.mailbox === i.mailbox)
@@ -122,7 +125,7 @@ export function Inbox({ project }: { project: Project }) {
           {FOLDERS.map((x) => {
             const n = count(x.id, x.show)
             return (
-              <button key={x.id} className={folder === x.id ? 'on' : ''} onClick={() => setFolder(x.id)}>
+              <button key={x.id} className={folder === x.id ? 'on' : ''} onClick={() => { setFolder(x.id); setUnreadOnly(false) }}>
                 <I d={x.icon} /><span>{x.label}</span>{n > 0 && <b className="num">{n}</b>}
               </button>
             )
@@ -138,12 +141,12 @@ export function Inbox({ project }: { project: Project }) {
             <span className="faint small">{total} {total === 1 ? 'message' : 'messages'}{unread ? `, ${unread} unread` : ''}</span>
           </div>
           <div className="msgs-tools">
-            <button className={`seg ${unreadOnly ? 'on' : ''}`} onClick={() => setUnreadOnly((u) => !u)} aria-pressed={unreadOnly}>Unread</button>
+            {canFilter && <button className={`seg ${unreadOnly ? 'on' : ''}`} onClick={() => setUnreadOnly((u) => !u)} aria-pressed={unreadOnly}>Unread</button>}
             <button className={`icon-btn ${list.loading ? 'spin' : ''}`} onClick={() => setTick((t) => t + 1)} title="Check for new mail" aria-label="Check for new mail"><I d={ICON.refresh} /></button>
           </div>
         </header>
         <div className="msgs-list">
-          {list.error ? <div className="empty">{list.error}</div> : !list.data ? <div className="empty">Loading…</div> : !rows.length ? <div className="empty">Nothing in {f.label}.</div> : rows.map((i) => { const all = thread(i), fresh = all.some((x) => x.unread); return (
+          {list.error ? <div className="empty">{list.error}</div> : !list.data ? <div className="empty">Loading…</div> : !rows.length ? <div className="empty">{filtered ? `No unread emails in ${f.label}.` : `Nothing in ${f.label}.`}</div> : rows.map((i) => { const all = thread(i), fresh = all.some((x) => x.unread); return (
             <button key={i.id} className={`msg ${all.some((x) => x.id === openId) ? 'on' : ''} ${fresh ? 'new' : ''}`} onClick={() => openItem(i)}>
               {fresh && <i className="unread-dot" aria-label="Unread" />}
               <Av a={folder === 'sent' || folder === 'drafts' ? i.to[0] || i.from : i.from} />
