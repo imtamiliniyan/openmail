@@ -343,7 +343,7 @@ export function Campaigns({ project }: { project: string }) {
             {list.map((c) => (
               <button key={c.id} className="item-card" onClick={() => open(c)}>
                 <span className="item-top"><b>{c.name}</b><span className={`pill-s ${c.status.toLowerCase()}`}>{STATUS[c.status] || c.status}</span></span>
-                <span className="item-sub">{c.subject}</span>
+                <span className="item-sub">{preview(c.subject)}</span>
                 {c.sentCount ? (
                   <span className="item-nums"><span><b>{fmtNum(c.sentCount)}</b> sent</span><span><b>{rate(c, c.openedCount)}</b> opened</span><span><b>{rate(c, c.clickedCount)}</b> clicked</span></span>
                 ) : <span className="item-nums faint">{c.status === 'DRAFT' ? 'Not sent yet' : ' '}</span>}
@@ -358,7 +358,7 @@ export function Campaigns({ project }: { project: string }) {
               <tbody>
                 {list.map((c) => (
                   <tr key={c.id} onClick={() => open(c)}>
-                    <td><b>{c.name}</b><small>{c.subject}</small></td>
+                    <td><b>{c.name}</b><small>{preview(c.subject)}</small></td>
                     <td><span className={`pill-s ${c.status.toLowerCase()}`}>{STATUS[c.status] || c.status}</span></td>
                     <td className="faint">{c.segment?.name || 'Everyone'}</td>
                     <td className="r num">{c.totalRecipients ? fmtNum(c.totalRecipients) : '–'}</td>
@@ -406,7 +406,7 @@ function CampaignPage({ project, id, onEdit }: { project: string; id: string; on
         </section>
       ) : <div className="card empty">{c.status === 'SCHEDULED' ? `Scheduled for ${when(c.scheduledFor)}. Results show up here once it sends.` : 'Not sent yet. Results show up here once it sends.'}</div>}
       <div className="grid-2 detail">
-        <Preview title={c.subject} sub={<>From {c.fromName ? `${c.fromName} <${c.from}>` : c.from}</>} html={c.body} />
+        <Preview title={preview(c.subject)} sub={<>From {c.fromName ? `${c.fromName} <${c.from}>` : c.from}</>} html={c.body} />
         <section className="card info">
           <h2>Campaign info</h2>
           <dl>
@@ -685,14 +685,15 @@ function CampaignEditor({ project, draft, onClose }: { project: string; draft: C
             <button className="ghost sm" onClick={sendTest} disabled={!!busy || !ready || !/^\S+@\S+\.\S+$/.test(testTo)}>{busy === 'test' ? 'Sending…' : 'Send test'}</button>
           </div>
         </section>
-        <Preview title={f.subject || 'Subject'} sub={<>From {fromName} &lt;{from}&gt;</>} html={toHtml(f.text || '', project, f.subject)} />
+        <Preview title={preview(f.subject) || 'Subject'} sub={<>From {fromName} &lt;{from}&gt;</>} html={toHtml(f.text || '', project, f.subject)} />
       </div>
     </>
   )
 }
 
 // Show Liquid tags the way a reader without a first name sees them.
-export const preview = (html: string) => html.replace(/\{\{\s*\w+\s*\|\s*default:\s*"([^"]*)"\s*\}\}/g, '$1')
+// A tag without a default is empty for them, so it shows as [firstName] instead.
+export const preview = (html: string) => html.replace(/\{\{\s*(\w+)\s*(?:\|\s*default:\s*"([^"]*)"\s*)?\}\}/g, (_, name, fallback) => fallback ?? `[${name}]`)
 
 /* ---------- Audience ---------- */
 
