@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { useApi, fmtTime, type Project, post } from './api'
+import { useApi, useSub, fmtNum, fmtTime, type Project, post } from './api'
 
 type Addr = { name?: string | null; email: string }
 type Track = { opens: number; at: string[] } | null
@@ -25,6 +25,8 @@ const ICON = {
   unread: 'M13.5 5.5h-8A1.5 1.5 0 0 0 4 7v10.5A1.5 1.5 0 0 0 5.5 19h13a1.5 1.5 0 0 0 1.5-1.5V11M4.5 7.5l7.5 5.5 3.5-2.6M18.5 3.5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5Z',
   flag: 'M5.5 20.5V4.5M5.5 15c1.6-1 3.4-1.3 5.5-.5s4.3.6 7.5-.8V4.3c-3.2 1.4-5.4 1.6-7.5.8s-3.9-.5-5.5.4',
   x: 'M7 7l10 10M17 7 7 17',
+  eye: 'M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12ZM12 9a3 3 0 1 1 0 6 3 3 0 0 1 0-6Z',
+  back: 'M14.5 6.5 9 12l5.5 5.5',
   junk: FOLDERS[3].icon,
   trash: FOLDERS[4].icon,
   restore: 'M4 12a8 8 0 1 0 2.5-5.8L4 8.5M4 4v4.5h4.5',
@@ -50,7 +52,11 @@ function Av({ a }: { a: Addr }) {
 }
 // One tick: sent. Two: opened. Hovering lists when, in a popup on the page itself, since the lists around it cut off what sticks out.
 const stamp = (iso: string) => new Date(iso).toLocaleString('en-US', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' })
-function Ticks({ t }: { t?: Track }) {
+// Clicking one opens that email's tracking page. It sits inside a row that is a button itself, so it can't be a link:
+// the Tracking button in the open email is the way in from the keyboard.
+const trackHash = (i: Item) => `inbox/${encodeURIComponent(`${i.mailbox}~${i.id}`)}`
+function Ticks({ of }: { of: Item }) {
+  const t = of.track
   const [pos, setPos] = useState<{ top: number; right: number } | null>(null)
   useEffect(() => {
     if (!pos) return
@@ -61,7 +67,7 @@ function Ticks({ t }: { t?: Track }) {
   const head = !t ? 'Sent, opens not tracked' : !t.opens ? 'Sent, not opened yet' : `Opened ${t.opens === 1 ? 'once' : `${t.opens} times`}`
   const at = t?.at || []
   return (
-    <span className="ticks" onMouseLeave={() => setPos(null)} onMouseEnter={(e) => { const r = e.currentTarget.getBoundingClientRect(); setPos({ top: r.bottom + 6, right: Math.max(8, innerWidth - r.right - 12) }) }}>
+    <span className="ticks" onClick={(e) => { e.stopPropagation(); location.hash = trackHash(of) }} onMouseLeave={() => setPos(null)} onMouseEnter={(e) => { const r = e.currentTarget.getBoundingClientRect(); setPos({ top: r.bottom + 6, right: Math.max(8, innerWidth - r.right - 12) }) }}>
       <I d={t?.opens ? 'M2 12.5 6.5 17 16 7.5M11 16l1 1 9.5-9.5' : 'M5 12.5 9.5 17 19 7.5'} title={[head, ...at.map(stamp)].join(', ')} />
       {pos && createPortal(
         <div className="ticks-pop" style={pos} aria-hidden>
@@ -77,7 +83,7 @@ const remoteImages = (html: string) => (html.match(/<img\b[^>]*\bsrc\s*=\s*["']?
 
 export function Inbox({ project }: { project: Project }) {
   const [box, setBox] = useState('all')
-  const [folder, setFolder] = useState<Folder>('inbox')
+  const [folder, setFolder] = useState<Folder>(() => (location.hash.split('/')[1] ? 'sent' : 'inbox')) // a tracking page opened directly goes back to Sent
   const [tick, setTick] = useState(0)
   const counts = useApi<Counts>(`inbox/${project.id}/folders?t=${tick}`)
   const list = useApi<Item[]>(`inbox/${project.id}?folder=${folder}&t=${tick}`)
@@ -138,6 +144,9 @@ export function Inbox({ project }: { project: Project }) {
     if (thread(i).some((x) => x.unread)) act(i, 'seen')
   }
 
+  const [trackBox, trackId] = useSub().split('~')
+  if (trackId && boxes.includes(trackBox)) return <Tracking key={trackId} project={project.id} mailbox={trackBox} id={trackId} back={FOLDERS.find((x) => x.id === folder)!.label} />
+
   const f = FOLDERS.find((x) => x.id === folder)!
   const total = items.filter(inBox).length
   const unread = items.filter((i) => inBox(i) && i.unread).length
@@ -190,7 +199,7 @@ export function Inbox({ project }: { project: Project }) {
                     {i.hasAttachment && <I d={ICON.clip} title="Has attachment" />}
                     {all.length > 1 && <span className="msg-n" title={`${all.length} emails in this conversation`}>{all.length}</span>}
                     {all.some((x) => x.flagged) && <I d={ICON.flag} title="Flagged" />}
-                    {folder === 'sent' && <Ticks t={i.track} />}
+                    {folder === 'sent' && <Ticks of={i} />}
                     <time>{fmtTime(i.receivedAt)}</time>
                   </span>
                 </span>
@@ -283,6 +292,7 @@ function Reader({ project, item, flagged, folder, rev, act, onReplied }: {
                 <button className="icon-btn" onClick={() => act('trash')} title="Move to Trash" aria-label="Move to Trash"><I d={ICON.trash} /></button>
               </>}
         </span>
+        {folder === 'sent' && <span className="tool-group"><button className="text-btn" onClick={() => { location.hash = trackHash(item) }}><I d={ICON.eye} />Tracking</button></span>}
         <span className="tool-note faint small">{item.mailbox}</span>
       </div>
 
@@ -327,6 +337,55 @@ function Reader({ project, item, flagged, folder, rev, act, onReplied }: {
           </div>
         </form>
       )}
+    </div>
+  )
+}
+
+const after = (from: string, to: string) => {
+  const min = Math.max(0, Math.round((Date.parse(to) - Date.parse(from)) / 60e3))
+  const [n, unit] = min < 1 ? [0, ''] : min < 60 ? [min, 'minute'] : min < 2880 ? [Math.round(min / 60), 'hour'] : [Math.floor(min / 1440), 'day']
+  return n ? `${n} ${unit}${n === 1 ? '' : 's'} after sending` : 'Right after sending'
+}
+
+// One sent email and every time it was opened (#inbox/<mailbox>~<id>).
+function Tracking({ project, mailbox, id, back }: { project: string; mailbox: string; id: string; back: string }) {
+  const [rev, setRev] = useState(0)
+  const { data: m, error, loading } = useApi<Full>(`inbox/${project}/${mailbox}/${id}`, rev)
+  const t = m?.track, at = t?.at || []
+  const first = at.at(-1), last = at[0]
+  const cell = (label: string, value: string, note: string) => <div className="stat"><div className="stat-top"><span>{label}</span></div><b>{value}</b><span className="stat-note">{note}</span></div>
+  const day = (iso: string) => new Date(iso).toLocaleDateString('en-US', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })
+  const time = (iso: string) => new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+  return (
+    <div className="tracking">
+      <div className="tracking-top">
+        <a className="crumb" href="#inbox"><I d={ICON.back} />Back to {back}</a>
+        <button className={`icon-btn ${loading ? 'spin' : ''}`} onClick={() => setRev((r) => r + 1)} title="Check for new opens" aria-label="Check for new opens"><I d={ICON.refresh} /></button>
+      </div>
+      {error ? <div className="card empty">{error}</div> : !m ? <div className="card empty">Loading…</div> : <>
+        <div className="head"><div className="head-title">
+          <h1>{m.subject}</h1>
+          <p className="head-sub">To {m.to.map((a) => (a.name ? `${a.name} (${a.email})` : a.email)).join(', ')}, from {m.mailbox}</p>
+        </div></div>
+        <div className="stat-row">
+          {cell('Sent', time(m.receivedAt), day(m.receivedAt))}
+          {cell('First opened', first ? time(first) : '-', first ? day(first) : t ? 'Not opened yet' : 'Not tracked')}
+          {cell('Last opened', last ? time(last) : '-', last ? day(last) : t ? 'Not opened yet' : 'Not tracked')}
+          {cell('Total opens', t ? fmtNum(t.opens) : '-', t ? `Since ${day(m.receivedAt)}` : 'Not tracked')}
+        </div>
+        <section className="card">
+          <h2>Every open</h2>
+          {!t ? <p className="faint">Opens weren't tracked for this email. Only emails written in OpenMail are tracked.</p>
+            : !at.length ? <p className="faint">Nobody has opened it yet. Some mail apps block images, so an email can be read without showing up here.</p>
+            : <ul className="opens">{at.map((x) => <li key={x}><span>{stamp(x)}</span><span className="faint">{after(m.receivedAt, x)}</span></li>)}</ul>}
+          {m.to.length > 1 && !!at.length && <p className="faint small">This went to {m.to.length} people, and an open can't tell which of them it was.</p>}
+        </section>
+        <section className="card">
+          <h2>Email</h2>
+          <pre className="plain">{m.text.trim()}</pre>
+          {!!m.attachments.length && <p className="faint small">{m.attachments.length} {m.attachments.length === 1 ? 'attachment' : 'attachments'}: {m.attachments.map((a) => a.name).join(', ')}</p>}
+        </section>
+      </>}
     </div>
   )
 }
@@ -500,7 +559,7 @@ function Message({ m, project, images, first, start, onSize, ref }: { m: Full; p
           <span><b>{m.mine ? 'You' : who(m.from)}</b> {m.via && <span className="chip">{VIA[m.via.type] || 'App email'}{m.via.name ? `: ${m.via.name}` : ''}</span>} {open && <span className="faint">&lt;{m.from.email}&gt;</span>}</span>
           <span className="faint small">{open ? `To ${(m.to.length ? m.to : [{ email: m.mailbox }]).map(who).join(', ')}${m.cc.length ? `, cc ${m.cc.map(who).join(', ')}` : ''}` : m.preview}</span>
         </span>
-        {m.mine && <Ticks t={m.track} />}
+        {m.mine && <Ticks of={m} />}
         <time className="faint small">{when}</time>
       </button>
       {open && <>

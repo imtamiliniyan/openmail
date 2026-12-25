@@ -243,7 +243,15 @@ h3 { margin: 22px 0 6px; color: var(--faint); font-size: 12px; font-weight: 500;
 .compose { display: flex; flex-direction: column; height: 100%; border-top: 0 !important; }
 .compose-head { display: flex; align-items: center; justify-content: space-between; padding: 4px 2px 10px; }
 .compose-head span { display: flex; gap: 2px; }
-.ticks { display: inline-flex; color: var(--good); }
+.tracking { max-width: 960px; margin: 0 auto; }
+.tracking-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+.tracking h1 { overflow-wrap: anywhere; }
+.tracking .card h2 { margin-bottom: 10px; }
+.tracking .plain { padding: 0; }
+.opens { list-style: none; }
+.opens li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; padding: 9px 0; border-top: 1px solid var(--line); }
+.opens li:first-child { border-top: 0; }
+.ticks { cursor: pointer; display: inline-flex; color: var(--good); }
 .ticks .ico, .msg-icons .ticks .ico { width: 17px; height: 17px; stroke-width: 2; }
 .ticks-pop { position: fixed; z-index: 60; display: flex; flex-direction: column; gap: 3px; padding: 9px 12px; border-radius: 10px; background: var(--card); color: var(--sub); font-size: 12.5px; box-shadow: 0 0 0 1px var(--line), 0 8px 24px rgba(0,0,0,.16); pointer-events: none; }
 .ticks-pop b { color: var(--ink); font-weight: 500; }
