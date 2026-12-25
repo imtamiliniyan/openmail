@@ -18,6 +18,7 @@ const FOLDERS: { id: Folder; label: string; icon: string; show: 'unread' | 'tota
 
 const I = ({ d, title }: { d: string; title?: string }) => <svg className="ico" viewBox="0 0 24 24" aria-hidden={!title} aria-label={title}><path d={d} /></svg>
 const ICON = {
+  pen: 'M4 20h4L19 9l-4-4L4 16v4ZM13.5 6.5l4 4',
   reply: 'M9.5 7 4.5 12l5 5M4.5 12h10a5 5 0 0 1 5 5v1.5',
   unread: 'M13.5 5.5h-8A1.5 1.5 0 0 0 4 7v10.5A1.5 1.5 0 0 0 5.5 19h13a1.5 1.5 0 0 0 1.5-1.5V11M4.5 7.5l7.5 5.5 3.5-2.6M18.5 3.5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5Z',
   flag: 'M5.5 20.5V4.5M5.5 15c1.6-1 3.4-1.3 5.5-.5s4.3.6 7.5-.8V4.3c-3.2 1.4-5.4 1.6-7.5.8s-3.9-.5-5.5.4',
@@ -58,6 +59,7 @@ export function Inbox({ project }: { project: Project }) {
   const [unreadOnly, setUnreadOnly] = useState(false)
   const [openId, setOpenId] = useState<string | null>(null)
   const [note, setNote] = useState('')
+  const [composing, setComposing] = useState(false)
 
   useEffect(() => { if (list.data) setItems(list.data) }, [list.data])
   useEffect(() => { setOpenId(null) }, [folder, box])
@@ -102,6 +104,7 @@ export function Inbox({ project }: { project: Project }) {
   }
 
   const openItem = (i: Item) => {
+    setComposing(false)
     setOpenId(i.id)
     if (thread(i).some((x) => x.unread)) act(i, 'seen')
   }
@@ -113,6 +116,7 @@ export function Inbox({ project }: { project: Project }) {
   return (
     <div className="mail">
       <aside className="card flush boxes">
+        {!!boxes.length && <button className="pill new-mail" onClick={() => { setOpenId(null); setComposing(true) }}><I d={ICON.pen} />New email</button>}
         <div className="who-tabs" role="tablist" aria-label="Mailbox">
           {['all', ...boxes].map((b) => (
             <button key={b} role="tab" aria-selected={box === b} onClick={() => setBox(b)} title={b === 'all' ? 'All mailboxes' : b}>
@@ -175,7 +179,10 @@ export function Inbox({ project }: { project: Project }) {
       </section>
 
       <section className="card flush reader">
-        {open
+        {composing
+          ? <Compose project={project.id} boxes={boxes} from={boxes.includes(box) ? box : boxes[0]} onClose={() => setComposing(false)}
+              onSent={(to) => { setComposing(false); flash(`Sent to ${to.join(', ')}`); setTick((t) => t + 1) }} />
+          : open
           ? <Reader key={`${open.mailbox}/${open.threadId}`} project={project.id} item={thread(open)[0]} flagged={thread(open).some((x) => x.flagged)} folder={folder} rev={tick} act={(k) => act(thread(open)[0], k)} onReplied={() => { patch(thread(open)[0].id, { answered: true }); setTick((t) => t + 1) }} />
           : <div className="empty reader-empty">{note || 'Pick an email to read it.'}</div>}
         {open && note && <div className="toast" role="status">{note}</div>}
@@ -202,8 +209,8 @@ function Reader({ project, item, flagged, folder, rev, act, onReplied }: {
   const picker = useRef<HTMLInputElement>(null)
   const total = files.reduce((n, f) => n + f.size, 0)
   const addFiles = (list: FileList | null) => {
-    const next = [...files, ...Array.from(list || [])].slice(0, 10)
-    if (next.reduce((n, f) => n + f.size, 0) > MAX_ATTACH) return setState({ error: 'Attachments can add up to 20 MB.' })
+    const next = withFiles(files, list)
+    if (!next) return setState({ error: TOO_BIG })
     setFiles(next); setState({})
   }
   const blocked = (data || []).reduce((n, m) => n + (m.html ? remoteImages(m.html) : 0), 0)
@@ -281,16 +288,7 @@ function Reader({ project, item, flagged, folder, rev, act, onReplied }: {
             onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) e.currentTarget.form?.requestSubmit() }}
             aria-label="Reply"
           />
-          {!!files.length && (
-            <div className="att-list">
-              {files.map((f, n) => (
-                <span key={n} className="att">
-                  <I d={ICON.clip} /><span><b>{f.name}</b><small>{size(f.size)}</small></span>
-                  <button type="button" className="icon-btn sm" onClick={() => setFiles(files.filter((_, k) => k !== n))} aria-label={`Remove ${f.name}`} title="Remove"><I d={ICON.x} /></button>
-                </span>
-              ))}
-            </div>
-          )}
+          <Attached files={files} onChange={setFiles} />
           <div className="reply-bar">
             <button type="button" className="icon-btn" onClick={() => picker.current?.click()} title="Attach files" aria-label="Attach files"><I d={ICON.clip} /></button>
             <input ref={picker} type="file" multiple hidden onChange={(e) => { addFiles(e.target.files); e.target.value = '' }} />
@@ -300,6 +298,81 @@ function Reader({ project, item, flagged, folder, rev, act, onReplied }: {
         </form>
       )}
     </div>
+  )
+}
+
+function Attached({ files, onChange }: { files: File[]; onChange: (f: File[]) => void }) {
+  if (!files.length) return null
+  return (
+    <div className="att-list">
+      {files.map((f, n) => (
+        <span key={n} className="att">
+          <I d={ICON.clip} /><span><b>{f.name}</b><small>{size(f.size)}</small></span>
+          <button type="button" className="icon-btn sm" onClick={() => onChange(files.filter((_, k) => k !== n))} aria-label={`Remove ${f.name}`} title="Remove"><I d={ICON.x} /></button>
+        </span>
+      ))}
+    </div>
+  )
+}
+
+// A new email. What's typed is kept for this browser tab until it's sent or discarded, so opening another email doesn't lose it (attachments aren't kept).
+type Draft = { from?: string; to: string; subject: string; text: string }
+const EMPTY: Draft = { to: '', subject: '', text: '' }
+function Compose({ project, boxes, from, onClose, onSent }: { project: string; boxes: string[]; from: string; onClose: () => void; onSent: (to: string[]) => void }) {
+  const key = `compose:${project}`
+  const [d, setD] = useState<Draft>(() => { try { return { ...EMPTY, ...JSON.parse(sessionStorage.getItem(key) || '{}') } } catch { return EMPTY } })
+  const [files, setFiles] = useState<File[]>([])
+  const [state, setState] = useState<{ sending?: boolean; error?: string }>({})
+  const picker = useRef<HTMLInputElement>(null)
+  const pane = useRef<HTMLFormElement>(null)
+  // On a phone the panes stack, so bring this one into view.
+  useEffect(() => { pane.current?.scrollIntoView({ block: 'nearest' }) }, [])
+  const sender = d.from && boxes.includes(d.from) ? d.from : from
+  const set = (change: Partial<Draft>) => { const next = { ...d, ...change }; setD(next); setState({}); sessionStorage.setItem(key, JSON.stringify(next)) }
+  const addFiles = (list: FileList | null) => {
+    const next = withFiles(files, list)
+    if (!next) return setState({ error: TOO_BIG })
+    setFiles(next); setState({})
+  }
+  const ready = !!d.to.trim() && !!d.subject.trim() && (!!d.text.trim() || !!files.length)
+  const discard = () => {
+    if ((d.to || d.subject || d.text || files.length) && !confirm('Discard this email?')) return
+    sessionStorage.removeItem(key); onClose()
+  }
+  const submit = async () => {
+    setState({ sending: true })
+    try {
+      const r = await post<{ to: string[] }>(`inbox/${project}/${sender}/compose`, { to: d.to, subject: d.subject, text: d.text, files: await Promise.all(files.map(encode)) })
+      sessionStorage.removeItem(key)
+      onSent(r.to)
+    } catch (e) {
+      setState({ error: e instanceof Error ? e.message : String(e) })
+    }
+  }
+  return (
+    <form ref={pane} className="compose reply" aria-label="New email" onSubmit={(e) => { e.preventDefault(); if (ready && !state.sending) submit() }}
+      onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); e.currentTarget.requestSubmit() } }}
+      onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); addFiles(e.dataTransfer.files) }}>
+      <header className="compose-head">
+        <h2>New email</h2>
+        <button type="button" className="icon-btn" onClick={discard} disabled={state.sending} title="Discard" aria-label="Discard this email"><I d={ICON.trash} /></button>
+      </header>
+      <fieldset disabled={state.sending}>
+        <label><span>From</span>
+          {boxes.length > 1 ? <select value={sender} onChange={(e) => set({ from: e.target.value })}>{boxes.map((b) => <option key={b}>{b}</option>)}</select> : <output>{sender}</output>}
+        </label>
+        <label><span>To</span><input type="text" inputMode="email" autoComplete="off" autoCapitalize="off" spellCheck={false} autoFocus value={d.to} onChange={(e) => set({ to: e.target.value })} placeholder="name@example.com" /></label>
+        <label><span>Subject</span><input type="text" value={d.subject} maxLength={250} onChange={(e) => set({ subject: e.target.value })} /></label>
+        <textarea value={d.text} onChange={(e) => set({ text: e.target.value })} placeholder="Write your message…" aria-label="Message" />
+      </fieldset>
+      <Attached files={files} onChange={setFiles} />
+      <div className="reply-bar">
+        <button type="button" className="icon-btn" onClick={() => picker.current?.click()} title="Attach files" aria-label="Attach files"><I d={ICON.clip} /></button>
+        <input ref={picker} type="file" multiple hidden onChange={(e) => { addFiles(e.target.files); e.target.value = '' }} />
+        <span className={`small grow ${state.error ? 'bad' : 'faint'}`} role="status">{state.error || 'Separate people with a comma. ⌘ Enter sends.'}</span>
+        <button className="pill" disabled={!ready || state.sending}>{state.sending ? 'Sending…' : 'Send'}</button>
+      </div>
+    </form>
   )
 }
 
@@ -358,6 +431,11 @@ const withInline = (html: string, inline: Full['inline'], base: string) =>
   })
 
 const MAX_ATTACH = 20 * 1024 * 1024
+const TOO_BIG = 'Attachments can add up to 20 MB.'
+const withFiles = (files: File[], list: FileList | null) => {
+  const next = [...files, ...Array.from(list || [])].slice(0, 10)
+  return next.reduce((n, f) => n + f.size, 0) > MAX_ATTACH ? null : next
+}
 const encode = (f: File) => new Promise<{ name: string; type: string; data: string }>((ok, fail) => {
   const r = new FileReader()
   r.onload = () => ok({ name: f.name, type: f.type, data: String(r.result).split(',')[1] || '' })

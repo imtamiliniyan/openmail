@@ -194,7 +194,7 @@ createServer(async (req, res) => {
   }
 
   // Inbox: /api/inbox/:project[?folder=], /api/inbox/:project/folders,
-  // /api/inbox/:project/:address/:id[/thread|/answered|/flags|/move|/reply], /api/inbox/:project/:address/blob/:blobId?name=&type=
+  // /api/inbox/:project/:address/compose (new email), /api/inbox/:project/:address/:id[/thread|/answered|/flags|/move|/reply], /api/inbox/:project/:address/blob/:blobId?name=&type=
   const ib = url.pathname.match(/^\/api\/inbox\/([a-z0-9-]+)(?:\/(folders)|\/([^/]+@[^/]+)\/(?:blob\/([A-Za-z0-9_-]+)|([A-Za-z0-9_-]+)(?:\/(thread|answered|flags|move|reply))?))?$/)
   if (ib) {
     const [, pid, foldersPath, address, blobId, id, action] = ib
@@ -223,6 +223,19 @@ createServer(async (req, res) => {
         if (!action) return send(res, 200, await inbox.read(address, id))
         if (action === 'thread') return send(res, 200, await inbox.thread(address, id))
         if (action === 'answered') return send(res, 200, await domains.answered(project, address, await inbox.outsideRefs(address, id)))
+      }
+      if (req.method === 'POST' && id === 'compose' && !action) {
+        const body = JSON.parse((await readBody(req, 30e6)) || '{}')
+        const files = Array.isArray(body.files) ? body.files : []
+        const subject = String(body.subject || '').replace(/\s+/g, ' ').trim()
+        const text = String(body.text || '')
+        let to
+        try { to = inbox.recipients(body.to) } catch (e) { return send(res, 400, { error: e.message }) }
+        if (!to.length) return send(res, 400, { error: 'Add who it goes to' })
+        if (to.length > 10) return send(res, 400, { error: 'Up to 10 people. For more, use a campaign' })
+        if (!subject) return send(res, 400, { error: 'Add a subject' })
+        if (!text.trim() && !files.length) return send(res, 400, { error: 'Write a message first' })
+        return send(res, 200, await inbox.compose(address, { to, subject, text }, SIGNER ? `${SIGNER} from ${project.name}` : project.name, files))
       }
       if (req.method === 'POST' && action) {
         const body = JSON.parse((await readBody(req, action === 'reply' ? 30e6 : 1e6)) || '{}')
