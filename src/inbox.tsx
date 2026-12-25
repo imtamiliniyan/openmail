@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useApi, fmtTime, type Project, post } from './api'
 
 type Addr = { name?: string | null; email: string }
-type Track = { opens: number; last: string | null } | null
+type Track = { opens: number; at: string[] } | null
 type Item = { track?: Track; id: string; threadId: string; mailbox: string; subject: string; from: Addr; to: Addr[]; receivedAt: string; unread: boolean; flagged: boolean; answered: boolean; preview: string; hasAttachment: boolean }
 type Attachment = { blobId: string; name: string; type: string; size: number }
 type Full = Item & { cc: Addr[]; text: string; html: string | null; attachments: Attachment[]; inline?: Record<string, { blobId: string; type: string; name: string }>; mine: boolean; via?: { type: string; name: string | null } }
@@ -47,9 +48,30 @@ function Av({ a }: { a: Addr }) {
     </span>
   )
 }
-// One tick: sent. Two: opened.
-const seenText = (t?: Track) => !t ? 'Sent, opens not tracked' : !t.opens ? 'Sent, not opened yet' : `Opened ${t.opens === 1 ? 'once' : `${t.opens} times`}, last ${new Date(t.last!).toLocaleString('en-US', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}`
-const Ticks = ({ t }: { t?: Track }) => <span className="ticks" title={seenText(t)}><I d={t?.opens ? 'M2 12.5 6.5 17 16 7.5M11 16l1 1 9.5-9.5' : 'M5 12.5 9.5 17 19 7.5'} title={seenText(t)} /></span>
+// One tick: sent. Two: opened. Hovering lists when, in a popup on the page itself, since the lists around it cut off what sticks out.
+const stamp = (iso: string) => new Date(iso).toLocaleString('en-US', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' })
+function Ticks({ t }: { t?: Track }) {
+  const [pos, setPos] = useState<{ top: number; right: number } | null>(null)
+  useEffect(() => {
+    if (!pos) return
+    const hide = () => setPos(null)
+    addEventListener('scroll', hide, true)
+    return () => removeEventListener('scroll', hide, true)
+  }, [pos])
+  const head = !t ? 'Sent, opens not tracked' : !t.opens ? 'Sent, not opened yet' : `Opened ${t.opens === 1 ? 'once' : `${t.opens} times`}`
+  const at = t?.at || []
+  return (
+    <span className="ticks" onMouseLeave={() => setPos(null)} onMouseEnter={(e) => { const r = e.currentTarget.getBoundingClientRect(); setPos({ top: r.bottom + 6, right: Math.max(8, innerWidth - r.right - 12) }) }}>
+      <I d={t?.opens ? 'M2 12.5 6.5 17 16 7.5M11 16l1 1 9.5-9.5' : 'M5 12.5 9.5 17 19 7.5'} title={[head, ...at.map(stamp)].join(', ')} />
+      {pos && createPortal(
+        <div className="ticks-pop" style={pos} aria-hidden>
+          <b>{head}</b>
+          {at.map((x) => <span key={x}>{stamp(x)}</span>)}
+          {!!t && t.opens > at.length && <span>and {t.opens - at.length} earlier</span>}
+        </div>, document.body)}
+    </span>
+  )
+}
 const size = (n: number) => (n > 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`)
 const remoteImages = (html: string) => (html.match(/<img\b[^>]*\bsrc\s*=\s*["']?\s*https?:/gi) || []).length
 
