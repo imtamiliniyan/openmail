@@ -9,6 +9,7 @@ import * as cloudflare from './lib/cloudflare.mjs'
 import * as secrets from './lib/secrets.mjs'
 import * as avatars from './lib/avatars.mjs'
 import * as auth from './lib/auth.mjs'
+import * as opens from './lib/opens.mjs'
 
 // Settings come from .env (see .env.example), which start.sh loads.
 for (const v of ['PLUNK_API', 'MAIL_HOST']) if (!process.env[v]) { console.error(`OpenMail: set ${v} in .env (see .env.example)`); process.exit(1) }
@@ -53,6 +54,9 @@ await domains.loadSaved(projects) // brands added in Settings
 // Writes are accepted only from OpenMail's own page: same host, over http locally or https behind a proxy.
 const sameOrigin = (req) => [`http://${req.headers.host}`, `https://${req.headers.host}`].includes(req.headers.origin)
 
+// Our own public address, for the open tracker. Run on localhost, nobody outside could load it, so emails go out without one.
+const siteOf = (req) => (req.headers.origin?.startsWith('https://') ? req.headers.origin : process.env.OPENMAIL_SITE)
+
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' }
 
 const send = (res, code, body, type = 'application/json') => {
@@ -68,6 +72,14 @@ const readBody = (req, limit = 1e6) => new Promise((ok, fail) => {
 
 createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x')
+  // The open tracker in emails we sent. Public: the people we write to have no login. Always the same picture, whatever is asked.
+  const seen = url.pathname.match(/^\/o\/([a-f0-9]{32})\.gif$/)
+  if (seen) {
+    res.writeHead(200, { 'content-type': 'image/gif', 'cache-control': 'no-store, private, max-age=0' })
+    res.end(req.method === 'HEAD' ? undefined : opens.GIF)
+    if (req.method === 'GET') opens.opened(seen[1], req.headers['user-agent']).then((n) => n && inbox.notify(n.address, n.subject, n.text)).catch((e) => console.error('Open tracker:', e.message))
+    return
+  }
   if (AUTH) {
     if (url.pathname === '/api/login' && req.method === 'POST') {
       if (!sameOrigin(req) || !req.headers['content-type']?.startsWith('application/json')) return send(res, 403, { error: 'forbidden' })
@@ -194,7 +206,7 @@ createServer(async (req, res) => {
   }
 
   // Inbox: /api/inbox/:project[?folder=], /api/inbox/:project/folders,
-  // /api/inbox/:project/:address/compose (new email), /api/inbox/:project/:address/:id[/thread|/answered|/flags|/move|/reply], /api/inbox/:project/:address/blob/:blobId?name=&type=
+  // /api/inbox/:project/:address/compose (new email) or /draft (keep it for later), /api/inbox/:project/:address/:id[/thread|/answered|/flags|/move|/reply], /api/inbox/:project/:address/blob/:blobId?name=&type=
   const ib = url.pathname.match(/^\/api\/inbox\/([a-z0-9-]+)(?:\/(folders)|\/([^/]+@[^/]+)\/(?:blob\/([A-Za-z0-9_-]+)|([A-Za-z0-9_-]+)(?:\/(thread|answered|flags|move|reply))?))?$/)
   if (ib) {
     const [, pid, foldersPath, address, blobId, id, action] = ib
@@ -224,18 +236,22 @@ createServer(async (req, res) => {
         if (action === 'thread') return send(res, 200, await inbox.thread(address, id))
         if (action === 'answered') return send(res, 200, await domains.answered(project, address, await inbox.outsideRefs(address, id)))
       }
-      if (req.method === 'POST' && id === 'compose' && !action) {
+      if (req.method === 'POST' && (id === 'compose' || id === 'draft') && !action) {
         const body = JSON.parse((await readBody(req, 30e6)) || '{}')
         const files = Array.isArray(body.files) ? body.files : []
         const subject = String(body.subject || '').replace(/\s+/g, ' ').trim()
         const text = String(body.text || '')
+        const name = SIGNER ? `${SIGNER} from ${project.name}` : project.name
+        const draft = body.draft?.id ? { address: String(body.draft.address), id: String(body.draft.id) } : undefined
+        if (draft && !inbox.mailboxesFor(project.domain).includes(draft.address)) return send(res, 404, { error: 'unknown mailbox' })
+        if (id === 'draft') return send(res, 200, await inbox.saveDraft(address, { to: inbox.recipients(body.to, true), subject, text }, name, files, draft))
         let to
         try { to = inbox.recipients(body.to) } catch (e) { return send(res, 400, { error: e.message }) }
         if (!to.length) return send(res, 400, { error: 'Add who it goes to' })
         if (to.length > 10) return send(res, 400, { error: 'Up to 10 people. For more, use a campaign' })
         if (!subject) return send(res, 400, { error: 'Add a subject' })
         if (!text.trim() && !files.length) return send(res, 400, { error: 'Write a message first' })
-        return send(res, 200, await inbox.compose(address, { to, subject, text }, SIGNER ? `${SIGNER} from ${project.name}` : project.name, files))
+        return send(res, 200, await inbox.compose(address, { to, subject, text }, name, files, { site: siteOf(req), draft }))
       }
       if (req.method === 'POST' && action) {
         const body = JSON.parse((await readBody(req, action === 'reply' ? 30e6 : 1e6)) || '{}')
@@ -244,7 +260,7 @@ createServer(async (req, res) => {
         if (action === 'reply') {
           const files = Array.isArray(body.files) ? body.files : []
           if (!body.text?.trim() && !files.length) return send(res, 400, { error: 'Write a reply first' })
-          return send(res, 200, await inbox.reply(address, id, body.text || '', SIGNER ? `${SIGNER} from ${project.name}` : project.name, files))
+          return send(res, 200, await inbox.reply(address, id, body.text || '', SIGNER ? `${SIGNER} from ${project.name}` : project.name, files, siteOf(req)))
         }
       }
       return send(res, 405, { error: 'not allowed' })

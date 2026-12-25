@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { useApi, fmtTime, type Project, post } from './api'
 
 type Addr = { name?: string | null; email: string }
-type Item = { id: string; threadId: string; mailbox: string; subject: string; from: Addr; to: Addr[]; receivedAt: string; unread: boolean; flagged: boolean; answered: boolean; preview: string; hasAttachment: boolean }
+type Track = { opens: number; last: string | null } | null
+type Item = { track?: Track; id: string; threadId: string; mailbox: string; subject: string; from: Addr; to: Addr[]; receivedAt: string; unread: boolean; flagged: boolean; answered: boolean; preview: string; hasAttachment: boolean }
 type Attachment = { blobId: string; name: string; type: string; size: number }
 type Full = Item & { cc: Addr[]; text: string; html: string | null; attachments: Attachment[]; inline?: Record<string, { blobId: string; type: string; name: string }>; mine: boolean; via?: { type: string; name: string | null } }
 type Counts = { address: string; folders: Record<string, { total: number; unread: number }> }[]
@@ -46,6 +47,9 @@ function Av({ a }: { a: Addr }) {
     </span>
   )
 }
+// One tick: sent. Two: opened.
+const seenText = (t?: Track) => !t ? 'Sent, opens not tracked' : !t.opens ? 'Sent, not opened yet' : `Opened ${t.opens === 1 ? 'once' : `${t.opens} times`}, last ${new Date(t.last!).toLocaleString('en-US', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}`
+const Ticks = ({ t }: { t?: Track }) => <span className="ticks" title={seenText(t)}><I d={t?.opens ? 'M2 12.5 6.5 17 16 7.5M11 16l1 1 9.5-9.5' : 'M5 12.5 9.5 17 19 7.5'} title={seenText(t)} /></span>
 const size = (n: number) => (n > 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`)
 const remoteImages = (html: string) => (html.match(/<img\b[^>]*\bsrc\s*=\s*["']?\s*https?:/gi) || []).length
 
@@ -59,10 +63,11 @@ export function Inbox({ project }: { project: Project }) {
   const [unreadOnly, setUnreadOnly] = useState(false)
   const [openId, setOpenId] = useState<string | null>(null)
   const [note, setNote] = useState('')
-  const [composing, setComposing] = useState(false)
+  // The New email window: a fresh one, or a saved draft
+  const [composing, setComposing] = useState<{ draft?: Item } | null>(null)
 
   useEffect(() => { if (list.data) setItems(list.data) }, [list.data])
-  useEffect(() => { setOpenId(null) }, [folder, box])
+  useEffect(() => { setOpenId(null); setComposing(null) }, [folder, box])
 
   const boxes = project.mailboxes || []
   const inBox = (i: Item) => box === 'all' || i.mailbox === box
@@ -79,7 +84,8 @@ export function Inbox({ project }: { project: Project }) {
   const boxUnread = (b: string) => (counts.data || []).filter((c) => b === 'all' || c.address === b).reduce((n, c) => n + (c.folders.inbox?.unread || 0), 0)
 
   const patch = (id: string, change: Partial<Item>) => setItems((xs) => xs.map((x) => (x.id === id ? { ...x, ...change } : x)))
-  const flash = (t: string) => { setNote(t); setTimeout(() => setNote(''), 2500) }
+  const noteTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const flash = (t: string) => { setNote(t); clearTimeout(noteTimer.current); noteTimer.current = setTimeout(() => setNote(''), 2500) }
 
   const act = async (i: Item, kind: 'seen' | 'unseen' | 'flag' | 'unflag' | Folder) => {
     const all = thread(i)
@@ -104,7 +110,8 @@ export function Inbox({ project }: { project: Project }) {
   }
 
   const openItem = (i: Item) => {
-    setComposing(false)
+    if (folder === 'drafts') { setOpenId(i.id); return setComposing({ draft: i }) }
+    setComposing(null)
     setOpenId(i.id)
     if (thread(i).some((x) => x.unread)) act(i, 'seen')
   }
@@ -116,7 +123,7 @@ export function Inbox({ project }: { project: Project }) {
   return (
     <div className="mail">
       <aside className="card flush boxes">
-        {!!boxes.length && <button className="pill new-mail" onClick={() => { setOpenId(null); setComposing(true) }}><I d={ICON.pen} />New email</button>}
+        {!!boxes.length && <button className="pill new-mail" onClick={() => { setOpenId(null); setComposing({}) }}><I d={ICON.pen} />New email</button>}
         <div className="who-tabs" role="tablist" aria-label="Mailbox">
           {['all', ...boxes].map((b) => (
             <button key={b} role="tab" aria-selected={box === b} onClick={() => setBox(b)} title={b === 'all' ? 'All mailboxes' : b}>
@@ -161,6 +168,7 @@ export function Inbox({ project }: { project: Project }) {
                     {i.hasAttachment && <I d={ICON.clip} title="Has attachment" />}
                     {all.length > 1 && <span className="msg-n" title={`${all.length} emails in this conversation`}>{all.length}</span>}
                     {all.some((x) => x.flagged) && <I d={ICON.flag} title="Flagged" />}
+                    {folder === 'sent' && <Ticks t={i.track} />}
                     <time>{fmtTime(i.receivedAt)}</time>
                   </span>
                 </span>
@@ -180,8 +188,8 @@ export function Inbox({ project }: { project: Project }) {
 
       <section className="card flush reader">
         {composing
-          ? <Compose project={project.id} boxes={boxes} from={boxes.includes(box) ? box : boxes[0]} onClose={() => setComposing(false)}
-              onSent={(to) => { setComposing(false); flash(`Sent to ${to.join(', ')}`); setTick((t) => t + 1) }} />
+          ? <Compose key={composing.draft?.id || 'new'} project={project.id} boxes={boxes} from={boxes.includes(box) ? box : boxes[0]} item={composing.draft}
+              onClose={() => { setComposing(null); setOpenId(null) }} onDone={(say) => { flash(say); setTick((t) => t + 1) }} />
           : open
           ? <Reader key={`${open.mailbox}/${open.threadId}`} project={project.id} item={thread(open)[0]} flagged={thread(open).some((x) => x.flagged)} folder={folder} rev={tick} act={(k) => act(thread(open)[0], k)} onReplied={() => { patch(thread(open)[0].id, { answered: true }); setTick((t) => t + 1) }} />
           : <div className="empty reader-empty">{note || 'Pick an email to read it.'}</div>}
@@ -301,13 +309,13 @@ function Reader({ project, item, flagged, folder, rev, act, onReplied }: {
   )
 }
 
-function Attached({ files, onChange }: { files: File[]; onChange: (f: File[]) => void }) {
+function Attached<F extends { name: string; size?: number }>({ files, onChange }: { files: F[]; onChange: (f: F[]) => void }) {
   if (!files.length) return null
   return (
     <div className="att-list">
       {files.map((f, n) => (
         <span key={n} className="att">
-          <I d={ICON.clip} /><span><b>{f.name}</b><small>{size(f.size)}</small></span>
+          <I d={ICON.clip} /><span><b>{f.name}</b>{!!f.size && <small>{size(f.size)}</small>}</span>
           <button type="button" className="icon-btn sm" onClick={() => onChange(files.filter((_, k) => k !== n))} aria-label={`Remove ${f.name}`} title="Remove"><I d={ICON.x} /></button>
         </span>
       ))}
@@ -315,38 +323,107 @@ function Attached({ files, onChange }: { files: File[]; onChange: (f: File[]) =>
   )
 }
 
-// A new email. What's typed is kept for this browser tab until it's sent or discarded, so opening another email doesn't lose it (attachments aren't kept).
-type Draft = { from?: string; to: string; subject: string; text: string }
-const EMPTY: Draft = { to: '', subject: '', text: '' }
-function Compose({ project, boxes, from, onClose, onSent }: { project: string; boxes: string[]; from: string; onClose: () => void; onSent: (to: string[]) => void }) {
-  const key = `compose:${project}`
-  const [d, setD] = useState<Draft>(() => { try { return { ...EMPTY, ...JSON.parse(sessionStorage.getItem(key) || '{}') } } catch { return EMPTY } })
+type Draft = { from: string; to: string; subject: string; text: string }
+type Kept = { blobId: string; name: string; type: string; size?: number; box: string }
+type Saved = { address: string; id: string }
+const addr = (a: Addr) => (a.name ? `${a.name.replace(/[",;<>]/g, '')} <${a.email}>` : a.email)
+// Drafts written in another mail app may only have an HTML body.
+const draftText = (m: Full) => {
+  if (!m.html || m.text !== m.html) return m.text.trim()
+  const doc = new DOMParser().parseFromString(m.html.replace(/<br\s*\/?>|<\/(?:p|div|li|h\d|tr)>/gi, '$&\n'), 'text/html')
+  doc.querySelectorAll('style,script,title').forEach((e) => e.remove())
+  return (doc.body.textContent || '').replace(/\n{3,}/g, '\n\n').trim()
+}
+
+// The New email window. Leaving it any way but Send or Discard keeps the email in Drafts, and a draft opens here to be finished.
+function Compose({ project, boxes, from, item, onClose, onDone }: { project: string; boxes: string[]; from: string; item?: Item; onClose: () => void; onDone: (say: string) => void }) {
+  const loaded = useApi<Full>(item ? `inbox/${project}/${item.mailbox}/${item.id}` : null)
+  const [d, setD] = useState<Draft>({ from: item?.mailbox || from, to: '', subject: '', text: '' })
   const [files, setFiles] = useState<File[]>([])
+  const [kept, setKept] = useState<Kept[]>([])
   const [state, setState] = useState<{ sending?: boolean; error?: string }>({})
   const picker = useRef<HTMLInputElement>(null)
   const pane = useRef<HTMLFormElement>(null)
+  // What leaving has to save. A ref, because the window is already gone when that runs.
+  const now = useRef({ d, files, kept, changed: false, closed: false, busy: false, saved: (item ? { address: item.mailbox, id: item.id } : undefined) as Saved | undefined })
+  useEffect(() => { Object.assign(now.current, { d, files, kept }) }, [d, files, kept])
+  const done = useRef(onDone)
+  useEffect(() => { done.current = onDone }, [onDone])
+
+  const full = loaded.data
+  useEffect(() => {
+    if (!full) return
+    const next = { from: full.mailbox, to: [...full.to, ...full.cc].map(addr).join(', '), subject: full.subject === '(no subject)' ? '' : full.subject, text: draftText(full) }
+    const files = full.attachments.map((a) => ({ ...a, box: full.mailbox }))
+    setD(next); setKept(files)
+    Object.assign(now.current, { d: next, kept: files })
+  }, [full])
+
   // On a phone the panes stack, so bring this one into view.
   useEffect(() => { pane.current?.scrollIntoView({ block: 'nearest' }) }, [])
-  const sender = d.from && boxes.includes(d.from) ? d.from : from
-  const set = (change: Partial<Draft>) => { const next = { ...d, ...change }; setD(next); setState({}); sessionStorage.setItem(key, JSON.stringify(next)) }
+
+  useEffect(() => {
+    const n = now.current
+    const save = async (leavingPage: boolean) => {
+      const { to, subject, text } = n.d
+      if (!n.changed || n.busy || !(to.trim() || subject.trim() || text.trim() || n.files.length || n.kept.length)) return
+      n.changed = false
+      const body = async (added: File[]) => JSON.stringify({ to, subject, text, files: [...n.kept, ...await Promise.all(added.map(encode))], draft: n.saved })
+      const url = `/api/inbox/${project}/${n.d.from}/draft`, headers = { 'content-type': 'application/json' }
+      try {
+        // A closing tab only gets a small request out, so files added since the last save are left behind then.
+        const r = leavingPage
+          ? await fetch(url, { method: 'POST', headers, keepalive: true, body: JSON.stringify({ to, subject, text, files: n.kept, draft: n.saved }) })
+          : await fetch(url, { method: 'POST', headers, body: await body(n.files) })
+        const j = await r.json()
+        if (!r.ok) throw new Error(j.error || `Error ${r.status}`)
+        n.saved = { address: j.address, id: j.id }
+        done.current('Saved to Drafts')
+      } catch (e) {
+        n.changed = true
+        done.current(`Couldn't save the draft: ${e instanceof Error ? e.message : e}`)
+        // Never lose what was typed: hand it back to copy.
+        if (!leavingPage) prompt("The draft couldn't be saved. Copy your message before closing this:", text)
+      }
+    }
+    const hide = () => { save(true) }
+    addEventListener('pagehide', hide)
+    n.closed = false
+    return () => { removeEventListener('pagehide', hide); n.closed = true; save(false) }
+  }, [project])
+
+  const edit = () => { now.current.changed = true; setState({}) }
+  const set = (change: Partial<Draft>) => { setD((x) => ({ ...x, ...change })); Object.assign(now.current, { d: { ...now.current.d, ...change } }); edit() }
   const addFiles = (list: FileList | null) => {
     const next = withFiles(files, list)
     if (!next) return setState({ error: TOO_BIG })
-    setFiles(next); setState({})
+    setFiles(next); edit()
   }
-  const ready = !!d.to.trim() && !!d.subject.trim() && (!!d.text.trim() || !!files.length)
-  const discard = () => {
-    if ((d.to || d.subject || d.text || files.length) && !confirm('Discard this email?')) return
-    sessionStorage.removeItem(key); onClose()
+  const some = !!files.length || !!kept.length
+  const loading = !!item && !full
+  const ready = !loading && !!d.to.trim() && !!d.subject.trim() && (!!d.text.trim() || some)
+  const discard = async () => {
+    if ((d.to || d.subject || d.text || some) && !confirm(item ? 'Move this draft to Trash?' : 'Discard this email?')) return
+    const { saved } = now.current
+    now.current.changed = false
+    try {
+      if (saved) await post(`inbox/${project}/${saved.address}/${saved.id}/move`, { folder: 'trash' })
+      onDone(saved ? 'Moved to Trash' : 'Discarded'); onClose()
+    } catch (e) { setState({ error: e instanceof Error ? e.message : String(e) }) }
   }
   const submit = async () => {
-    setState({ sending: true })
+    const n = now.current
+    setState({ sending: true }); n.busy = true
     try {
-      const r = await post<{ to: string[] }>(`inbox/${project}/${sender}/compose`, { to: d.to, subject: d.subject, text: d.text, files: await Promise.all(files.map(encode)) })
-      sessionStorage.removeItem(key)
-      onSent(r.to)
+      const r = await post<{ to: string[] }>(`inbox/${project}/${d.from}/compose`, { to: d.to, subject: d.subject, text: d.text, files: [...kept, ...await Promise.all(files.map(encode))], draft: n.saved })
+      n.changed = false
+      onDone(`Sent to ${r.to.join(', ')}`)
+      if (!n.closed) onClose()
     } catch (e) {
-      setState({ error: e instanceof Error ? e.message : String(e) })
+      const error = e instanceof Error ? e.message : String(e)
+      n.busy = false; n.changed = true
+      if (n.closed) alert(`"${d.subject}" wasn't sent: ${error}`)
+      setState({ error })
     }
   }
   return (
@@ -354,22 +431,26 @@ function Compose({ project, boxes, from, onClose, onSent }: { project: string; b
       onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); e.currentTarget.requestSubmit() } }}
       onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); addFiles(e.dataTransfer.files) }}>
       <header className="compose-head">
-        <h2>New email</h2>
-        <button type="button" className="icon-btn" onClick={discard} disabled={state.sending} title="Discard" aria-label="Discard this email"><I d={ICON.trash} /></button>
+        <h2>{item ? 'Draft' : 'New email'}</h2>
+        <span>
+          <button type="button" className="icon-btn" onClick={discard} disabled={state.sending || loading} title="Discard" aria-label="Discard this email"><I d={ICON.trash} /></button>
+          <button type="button" className="icon-btn" onClick={onClose} disabled={state.sending} title="Close, keeps it in Drafts" aria-label="Close and keep in Drafts"><I d={ICON.x} /></button>
+        </span>
       </header>
-      <fieldset disabled={state.sending}>
+      <fieldset disabled={state.sending || loading}>
         <label><span>From</span>
-          {boxes.length > 1 ? <select value={sender} onChange={(e) => set({ from: e.target.value })}>{boxes.map((b) => <option key={b}>{b}</option>)}</select> : <output>{sender}</output>}
+          {boxes.length > 1 ? <select value={d.from} onChange={(e) => set({ from: e.target.value })}>{boxes.map((b) => <option key={b}>{b}</option>)}</select> : <output>{d.from}</output>}
         </label>
-        <label><span>To</span><input type="text" inputMode="email" autoComplete="off" autoCapitalize="off" spellCheck={false} autoFocus value={d.to} onChange={(e) => set({ to: e.target.value })} placeholder="name@example.com" /></label>
+        <label><span>To</span><input type="text" inputMode="email" autoComplete="off" autoCapitalize="off" spellCheck={false} autoFocus={!item} value={d.to} onChange={(e) => set({ to: e.target.value })} placeholder="name@example.com" /></label>
         <label><span>Subject</span><input type="text" value={d.subject} maxLength={250} onChange={(e) => set({ subject: e.target.value })} /></label>
-        <textarea value={d.text} onChange={(e) => set({ text: e.target.value })} placeholder="Write your message…" aria-label="Message" />
+        <textarea value={d.text} onChange={(e) => set({ text: e.target.value })} placeholder={loading ? 'Loading…' : 'Write your message…'} aria-label="Message" />
       </fieldset>
-      <Attached files={files} onChange={setFiles} />
+      <Attached files={kept} onChange={(k) => { setKept(k); edit() }} />
+      <Attached files={files} onChange={(f) => { setFiles(f); edit() }} />
       <div className="reply-bar">
         <button type="button" className="icon-btn" onClick={() => picker.current?.click()} title="Attach files" aria-label="Attach files"><I d={ICON.clip} /></button>
         <input ref={picker} type="file" multiple hidden onChange={(e) => { addFiles(e.target.files); e.target.value = '' }} />
-        <span className={`small grow ${state.error ? 'bad' : 'faint'}`} role="status">{state.error || 'Separate people with a comma. ⌘ Enter sends.'}</span>
+        <span className={`small grow ${state.error || loaded.error ? 'bad' : 'faint'}`} role="status">{state.error || loaded.error || 'Separate people with a comma. ⌘ Enter sends.'}</span>
         <button className="pill" disabled={!ready || state.sending}>{state.sending ? 'Sending…' : 'Send'}</button>
       </div>
     </form>
@@ -397,6 +478,7 @@ function Message({ m, project, images, first, start, onSize, ref }: { m: Full; p
           <span><b>{m.mine ? 'You' : who(m.from)}</b> {m.via && <span className="chip">{VIA[m.via.type] || 'App email'}{m.via.name ? `: ${m.via.name}` : ''}</span>} {open && <span className="faint">&lt;{m.from.email}&gt;</span>}</span>
           <span className="faint small">{open ? `To ${(m.to.length ? m.to : [{ email: m.mailbox }]).map(who).join(', ')}${m.cc.length ? `, cc ${m.cc.map(who).join(', ')}` : ''}` : m.preview}</span>
         </span>
+        {m.mine && <Ticks t={m.track} />}
         <time className="faint small">{when}</time>
       </button>
       {open && <>

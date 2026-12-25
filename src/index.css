@@ -242,6 +242,9 @@ h3 { margin: 22px 0 6px; color: var(--faint); font-size: 12px; font-weight: 500;
 .new-mail .ico { width: 16px; height: 16px; }
 .compose { display: flex; flex-direction: column; height: 100%; border-top: 0 !important; }
 .compose-head { display: flex; align-items: center; justify-content: space-between; padding: 4px 2px 10px; }
+.compose-head span { display: flex; gap: 2px; }
+.ticks { display: inline-flex; color: var(--good); }
+.ticks .ico, .msg-icons .ticks .ico { width: 17px; height: 17px; stroke-width: 2; }
 .compose-head h2 { font-size: 17px; letter-spacing: -0.02em; }
 .compose fieldset { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; margin: 0; padding: 0; border: 0; }
 .compose label { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 0 2px; border-bottom: 1px solid var(--line); }
@@ -250,6 +253,7 @@ h3 { margin: 22px 0 6px; color: var(--faint); font-size: 12px; font-weight: 500;
 .compose label > output { line-height: 38px; }
 .compose label:focus-within { border-bottom-color: var(--ink); }
 .compose label > select { margin-left: -4px; }
+.compose fieldset textarea:focus { box-shadow: none; }
 .compose fieldset textarea { flex: 1; min-height: 220px; margin-top: 4px; padding: 10px 2px; background: none; box-shadow: none; line-height: 1.55; resize: none; }
 .folders button { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 9px; color: var(--sub); text-align: left; }
 .folders button span { flex: 1; }
